@@ -1,0 +1,34 @@
+--- a/mt_wifi/embedded/common/eeprom.c
++++ b/mt_wifi/embedded/common/eeprom.c
+@@ -304 +304,2 @@
+-		ops->eeinit(pAd);
++		if (ops->eeinit(pAd) != NDIS_STATUS_SUCCESS)
++			return FALSE;
+@@ -854,2 +855,6 @@
+ 		  __func__, e2p_type, pAd->E2pAccessMode, e2p_default));
++	if (e2p_type != E2P_FLASH_MODE)
++		return -EINVAL;
++	pAd->E2pAccessMode = E2P_FLASH_MODE;
++	pAd->bUseEfuse = FALSE;
+ 	pAd->eeprom_type =
+@@ -859,3 +864,0 @@
+-	if (pAd->EEPROMImage == NULL)
+-		os_alloc_mem(pAd, &pAd->EEPROMImage, MAX_EEPROM_BUFFER_SIZE);
+-
+@@ -1586,4 +1588 @@
+-		MTWF_LOG(DBG_CAT_HW, DBG_SUBCAT_ALL, DBG_LVL_OFF,
+-			 ("Write EEPROM buffer back to Flash\n"));
+-		rtmp_ee_flash_write_all(pAd);
+-		break;
++		return FALSE;
+--- a/mt_wifi/embedded/common/rtmp_init.c
++++ b/mt_wifi/embedded/common/rtmp_init.c
+@@ -550,4 +550,4 @@
+-	RtmpChipOpsEepromHook(pAd, pAd->infType, E2P_NONE);
+-	/* We should read EEPROM for all cases */
+-	/* TODO: shiang-7603, revise this! */
+-	NICReadEEPROMParameters(pAd, (RTMP_STRING *)mac);
++	if (RtmpChipOpsEepromHook(pAd, pAd->infType, E2P_FLASH_MODE))
++		return NDIS_STATUS_FAILURE;
++	if (!NICReadEEPROMParameters(pAd, (RTMP_STRING *)mac))
++		return NDIS_STATUS_FAILURE;

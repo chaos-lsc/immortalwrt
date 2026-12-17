@@ -1,0 +1,48 @@
+--- a/mt_wifi/embedded/include/oid.h
++++ b/mt_wifi/embedded/include/oid.h
+@@ -1819 +1819 @@
+-	UCHAR ip_addr[0];
++	UCHAR ip_addr[];
+--- a/mt_wifi/embedded/include/wnm.h
++++ b/mt_wifi/embedded/include/wnm.h
+@@ -96 +96 @@
+-			UCHAR BTMReq[0];
++			UCHAR BTMReq[];
+@@ -303 +303 @@
+-			UCHAR WNMNotifyReq[0];
++			UCHAR WNMNotifyReq[];
+--- a/mt_wifi/embedded/include/dot11v_wnm.h
++++ b/mt_wifi/embedded/include/dot11v_wnm.h
+@@ -70 +70 @@
+-			UCHAR Variable[0];
++			UCHAR Variable[];
+@@ -76 +76 @@
+-			UCHAR Variable[0];
++			UCHAR Variable[];
+@@ -82 +82 @@
+-			UCHAR Variable[0];
++			UCHAR Variable[];
+@@ -89 +89 @@
+-			UCHAR Variable[0];
++			UCHAR Variable[];
+--- a/mt_wifi/embedded/include/dot11u_interworking.h
++++ b/mt_wifi/embedded/include/dot11u_interworking.h
+@@ -64 +64 @@
+-			UCHAR Variable[0];
++			UCHAR Variable[];
+@@ -80 +80 @@
+-			UCHAR Variable[0];
++			UCHAR Variable[];
+--- a/mt_wifi/embedded/common/wnm.c
++++ b/mt_wifi/embedded/common/wnm.c
+@@ -253,2 +253,4 @@
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+@@ -3767,0 +3770,5 @@
++	if (VarLen > 250 || (Event->EventType == 1 && VarLen < 3) ||
++	    (Event->EventType == 2 && !VarLen) ||
++	    offsetof(WNM_NOTIFY_EVENT_DATA, u.WNM_NOTIFY_REQ_DATA.WNMNotifyReq) +
++		VarLen > Elem->MsgLen)
++		return;

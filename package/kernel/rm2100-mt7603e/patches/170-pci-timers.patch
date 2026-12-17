@@ -1,0 +1,21 @@
+--- a/mt7603_wifi/include/rtmp_timer.h
++++ b/mt7603_wifi/include/rtmp_timer.h
+@@ -38 +38 @@
+-	void rtmp_timer_##_func(unsigned long data)
++	void rtmp_timer_##_func(struct timer_list *timer)
+@@ -117 +117 @@
+-void rtmp_timer_##_func(unsigned long data)										\
++void rtmp_timer_##_func(struct timer_list *timer)			\
+@@ -119 +119,2 @@
+-	PRALINK_TIMER_STRUCT	pTimer = (PRALINK_TIMER_STRUCT) data;				\
++	PRALINK_TIMER_STRUCT pTimer = timer_container_of(pTimer, timer, TimerObj);	\
++	bool periodic = pTimer->PeriodicType;						\
+@@ -122 +123 @@
+-	if (pTimer->Repeat)														\
++	if (periodic && READ_ONCE(pTimer->Repeat))					\
+--- a/mt7603_wifi/common/rtmp_init.c
++++ b/mt7603_wifi/common/rtmp_init.c
+@@ -1987 +1987,3 @@ VOID RTMP_AllTimerListRelease(
++		/* 待所有回调退出后才能释放适配器。 */
++		timer_shutdown_sync(&((RALINK_TIMER_STRUCT *)pObjOld->pRscObj)->TimerObj);
+ 		RTMPReleaseTimer(pObjOld->pRscObj, &Cancel);

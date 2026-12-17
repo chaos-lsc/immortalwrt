@@ -1,0 +1,9 @@
+--- a/mt7603_wifi/include/os/rt_linux.h
++++ b/mt7603_wifi/include/os/rt_linux.h
+@@ -67 +67 @@
+-#include <asm/unaligned.h>	/* for get_unaligned() */
++#include <linux/unaligned.h>
+@@ -883,3 +883,0 @@
+-#define DMA_MAPPING_ERROR(_handle, _ptr)	\
+-	dma_mapping_error(&((struct pci_dev *)(_handle))->dev, _ptr)
+-

@@ -1,0 +1,91 @@
+--- a/mt7603_wifi/common/wnm.c
++++ b/mt7603_wifi/common/wnm.c
+@@ -64,2 +64,4 @@
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+@@ -1526 +1528,5 @@ static VOID ReceiveBTMQuery(
+-	DBGPRINT(RT_DEBUG_TRACE, ("%s\n", __func__));
++	if (Elem->MsgLen < offsetof(WNM_FRAME, u.BTM_QUERY.DialogToken) + 2)
++		return;
++	VarLen = Elem->MsgLen - offsetof(WNM_FRAME, u.BTM_QUERY.DialogToken);
++	if (VarLen > U8_MAX - sizeof(struct btm_query_data))
++		return;
+@@ -1548 +1554,3 @@
+-	RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
++	RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
++	if (Ret)
++		return;
+@@ -1551,9 +1559,8 @@
+-		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, WNMFrame->Hdr.Addr2))
++		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, WNMFrame->Hdr.Addr2)) {
+ 			IsFound = TRUE;
+-
+-		break;
++			break;
++		}
+ 	}
+-	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+ 
+ 	if (IsFound) {
+-		DBGPRINT(RT_DEBUG_ERROR, ("%s Find peer address in BTMPeerList already\n", __FUNCTION__));
++		RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+@@ -1566 +1573 @@
+-		DBGPRINT(RT_DEBUG_ERROR, ("%s Not available memory\n", __FUNCTION__));
++		RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+@@ -1577 +1584,4 @@
+-	RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
++	BTMPeerEntry->ControlIndex = APIndex;
++	RTMPInitTimer(pAd, &BTMPeerEntry->WaitPeerBTMReqTimer,
++			GET_TIMER_FUNCTION(WaitPeerBTMReqTimeout), BTMPeerEntry, FALSE);
++	RTMPSetTimer(&BTMPeerEntry->WaitPeerBTMReqTimer, WaitPeerBTMReqTimeoutVale);
+@@ -1581,2 +1591,0 @@
+-	VarLen = Elem->MsgLen -
+-		(sizeof(HEADER_802_11) + 1 + sizeof(WNMFrame->u.BTM_QUERY)) + 1;
+@@ -1589,3 +1597,0 @@
+-	RTMPInitTimer(pAd, &BTMPeerEntry->WaitPeerBTMReqTimer,
+-					GET_TIMER_FUNCTION(WaitPeerBTMReqTimeout), BTMPeerEntry, FALSE);
+-	RTMPSetTimer(&BTMPeerEntry->WaitPeerBTMReqTimer, WaitPeerBTMReqTimeoutVale);
+@@ -1637,2 +1642,3 @@
+ 		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, WNMFrame->Hdr.Addr2) &&
++		    BTMPeerEntry->CurrentState == WAIT_PEER_BTM_RSP &&
+ 		    BTMPeerEntry->DialogToken == WNMFrame->u.BTM_RSP.DialogToken) {
+@@ -1789,5 +1795,10 @@ static VOID SendBTMReq(
+-	INT32 Ret;
++	INT32 Ret;
++	BOOLEAN found = FALSE;
++
++	if (Elem->MsgLen < sizeof(*Event) || VarLen < 4 ||
++	    VarLen > Elem->MsgLen - sizeof(*Event))
++		return;
+ 
+ 	RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
+-	if(Ret != 0)
+-		DBGPRINT(RT_DEBUG_OFF, ("%s:(%d) RTMP_SEM_EVENT_WAIT failed!\n",__FUNCTION__,Ret));
++	if (Ret)
++		return;
+@@ -1797,3 +1808,4 @@
+-		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, Event->PeerMACAddr))
+-		{
++		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, Event->PeerMACAddr) &&
++		    BTMPeerEntry->DialogToken == Event->u.BTM_REQ_DATA.DialogToken) {
++			found = TRUE;
+ 			break;
+@@ -1802 +1815,3 @@
+-	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++	if (!found)
++		return;
+@@ -1835 +1850,10 @@
+-	BTMSetPeerCurrentState(pAd, Elem, WAIT_PEER_BTM_RSP);
++	/* 由终端查询触发的请求使用查询令牌，并切换成响应计时器。 */
++	if (BTMPeerEntry->WaitPeerBTMReqTimer.Valid) {
++		BOOLEAN cancelled;
++
++		RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMReqTimer, &cancelled);
++	}
++	if (!BTMPeerEntry->WaitPeerBTMRspTimer.Valid)
++		RTMPInitTimer(pAd, &BTMPeerEntry->WaitPeerBTMRspTimer,
++				GET_TIMER_FUNCTION(WaitPeerBTMRspTimeout), BTMPeerEntry, FALSE);
++	BTMSetPeerCurrentState(pAd, Elem, WAIT_PEER_BTM_RSP);

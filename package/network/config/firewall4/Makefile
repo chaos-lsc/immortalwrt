@@ -14,6 +14,7 @@ PKG_SOURCE_VERSION:=3722eadc088c3ab81389596ca9796112b436583a
 PKG_MIRROR_HASH:=a95c6cfe419c7d4e22bda5608aa6e46c67dadc9c7096879702d614cc498759d0
 PKG_MAINTAINER:=
 PKG_LICENSE:=ISC
+PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_kmod-rm2100-hnat
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -43,6 +44,8 @@ endef
 
 define Package/firewall4/install
 	$(CP) -a $(PKG_BUILD_DIR)/root/* $(1)/
+	$(if $(filter y,$(CONFIG_PACKAGE_kmod-rm2100-hnat)), \
+		$(PATCH) --batch --forward --fuzz=0 -p1 -d $(1) < ./files/rm2100-hnat.patch)
 endef
 
 define Build/Compile

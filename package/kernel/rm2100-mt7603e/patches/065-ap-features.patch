@@ -1,0 +1,30 @@
+--- a/mt7603_wifi/ap/ap_mlme.c
++++ b/mt7603_wifi/ap/ap_mlme.c
+@@ -29 +29 @@
+-#include <stdarg.h>
++#include <linux/stdarg.h>
+--- a/mt7603_wifi/common/mlme.c
++++ b/mt7603_wifi/common/mlme.c
+@@ -29 +29 @@
+-#include <stdarg.h>
++#include <linux/stdarg.h>
+--- a/mt7603_wifi/common/cmm_wpa.c
++++ b/mt7603_wifi/common/cmm_wpa.c
+@@ -1315,0 +1316 @@
++#ifdef APCLI_OWE_SUPPORT
+@@ -1338,3 +1339,3 @@
+-				} else {
+-					NdisMoveMemory(pEntry->PMK, pEntry->pmk_cache, LEN_PMK);
+-				}
++				} else
++#endif
++					NdisMoveMemory(pEntry->PMK, pEntry->pmk_cache, LEN_PMK);
+--- a/mt7603_wifi/common/cmm_cfg.c
++++ b/mt7603_wifi/common/cmm_cfg.c
+@@ -2768 +2768,5 @@
+-	AsicGetRxStat(pAd, HQA_RX_RESET_PHY_COUNT);
++	/* 清除并启用接收统计计数器。 */
++	RTMP_IO_READ32(pAd, CR_PHYCTRL_2, &mac_val);
++	RTMP_IO_WRITE32(pAd, CR_PHYCTRL_2, mac_val | BIT(6));
++	RTMP_IO_WRITE32(pAd, CR_PHYCTRL_2, mac_val & ~BIT(6));
++	RTMP_IO_WRITE32(pAd, CR_PHYCTRL_2, (mac_val & ~BIT(6)) | BIT(7));

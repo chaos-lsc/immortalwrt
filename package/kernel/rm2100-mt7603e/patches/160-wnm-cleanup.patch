@@ -1,0 +1,50 @@
+--- a/mt7603_wifi/common/wnm.c
++++ b/mt7603_wifi/common/wnm.c
+@@ -2403,2 +2403 @@ VOID WNMCtrlInit(
+-		if (pWNMCtrl->WNMBTMEnable)
+-			WNMBTMEnable = pWNMCtrl->WNMBTMEnable;
++		WNMBTMEnable = pWNMCtrl->WNMBTMEnable;
+@@ -2413,4 +2412,2 @@
+-#ifdef CONFIG_HOTSPOT_R2
+ 		RTMP_SEM_EVENT_INIT(&pWNMCtrl->WNMNotifyPeerListLock, &pAd->RscSemMemList);
+ 		DlListInit(&pWNMCtrl->WNMNotifyPeerList);
+-#endif
+@@ -2439 +2436,12 @@
++static void rm2100_release_wnm_timer(RALINK_TIMER_STRUCT *timer)
++{
++	BOOLEAN cancelled;
++
++	if (!timer->Valid)
++		return;
++	timer_shutdown_sync(&timer->TimerObj);
++	if (timer->Valid)
++		RTMPReleaseTimer(timer, &cancelled);
++}
++
+ VOID WNMCtrlExit(IN PRTMP_ADAPTER pAd)
+@@ -2449,3 +2457 @@
+-#ifdef CONFIG_HOTSPOT_R2
+ 	WNM_NOTIFY_PEER_ENTRY *WNMNotifyPeerEntry, *WNMNotifyPeerEntryTmp;
+-#endif	
+@@ -2458,3 +2464 @@
+-		RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
+-		if(Ret != 0)
+-			DBGPRINT(RT_DEBUG_OFF, ("%s:(%d) RTMP_SEM_EVENT_WAIT failed!\n",__FUNCTION__,Ret));
++		down(&pWNMCtrl->BTMPeerListLock);
+@@ -2466,2 +2470,4 @@
+ 			DlListDel(&BTMPeerEntry->List);
++			rm2100_release_wnm_timer(&BTMPeerEntry->WaitPeerBTMReqTimer);
++			rm2100_release_wnm_timer(&BTMPeerEntry->WaitPeerBTMRspTimer);
+ 			os_free_mem(NULL, BTMPeerEntry);
+@@ -2502,4 +2508 @@
+-#ifdef CONFIG_HOTSPOT_R2
+-		RTMP_SEM_EVENT_WAIT(&pWNMCtrl->WNMNotifyPeerListLock, Ret);
+-		if(Ret != 0)
+-			DBGPRINT(RT_DEBUG_OFF, ("%s:(%d) RTMP_SEM_EVENT_WAIT failed!\n",__FUNCTION__,Ret));
++		down(&pWNMCtrl->WNMNotifyPeerListLock);
+@@ -2511,2 +2514,3 @@
+ 			DlListDel(&WNMNotifyPeerEntry->List);
++			rm2100_release_wnm_timer(&WNMNotifyPeerEntry->WaitPeerWNMNotifyRspTimer);
+ 			os_free_mem(NULL, WNMNotifyPeerEntry);
+@@ -2518 +2522,0 @@
+-#endif

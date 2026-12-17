@@ -1,0 +1,133 @@
+--- a/mt_wifi/embedded/common/wnm.c
++++ b/mt_wifi/embedded/common/wnm.c
+@@ -1655,0 +1656,2 @@
++	if (Elem->MsgLen < sizeof(HEADER_802_11) + 3 + 2)
++		return;
+@@ -1683 +1685,3 @@
+-				   WNMFrame->Hdr.Addr2)) {
++				   WNMFrame->Hdr.Addr2) &&
++		    BTMPeerEntry->CurrentState == WAIT_PEER_BTM_RSP &&
++		    BTMPeerEntry->DialogToken == WNMFrame->u.BTM_RSP.DialogToken) {
+@@ -1697,0 +1702 @@
++#ifdef CONFIG_11KV_API_SUPPORT
+@@ -1701 +1705,0 @@
+-#ifdef CONFIG_11KV_API_SUPPORT
+@@ -1722,2 +1726,0 @@
+-	if (Elem->MsgLen < sizeof(HEADER_802_11) + 3 + 2)
+-		return;
+@@ -1834 +1836 @@
+-#ifdef CONFIG_11KV_API_SUPPORT
++#if defined(CONFIG_11KV_API_SUPPORT) || defined(BAND_STEERING)
+@@ -1848 +1850 @@
+-#ifndef CONFIG_11KV_API_SUPPORT
++#if !defined(CONFIG_11KV_API_SUPPORT) && !defined(BAND_STEERING)
+@@ -1865 +1867 @@
+-#ifdef CONFIG_11KV_API_SUPPORT
++#if defined(CONFIG_11KV_API_SUPPORT) || defined(BAND_STEERING)
+@@ -1891 +1893 @@
+-#ifdef CONFIG_11KV_API_SUPPORT
++#if defined(CONFIG_11KV_API_SUPPORT) || defined(BAND_STEERING)
+@@ -1905 +1907 @@
+-#ifndef CONFIG_11KV_API_SUPPORT
++#if !defined(CONFIG_11KV_API_SUPPORT) && !defined(BAND_STEERING)
+@@ -1913 +1915 @@
+-#ifdef CONFIG_11KV_API_SUPPORT
++#if defined(CONFIG_11KV_API_SUPPORT) || defined(BAND_STEERING)
+@@ -1941,0 +1944 @@
++	BOOLEAN found = FALSE;
+@@ -1948,2 +1951,4 @@
+-				   Event->PeerMACAddr))
++				   Event->PeerMACAddr)) {
++			found = TRUE;
+ 			break;
++		}
+@@ -1951,0 +1957,2 @@
++	if (!found)
++		return;
+@@ -2357,0 +2365,33 @@
++/* 定时器只排队事件，MLME 线程统一注销定时器并释放终端记录。 */
++static void release_btm_timers(BTM_PEER_ENTRY *peer)
++{
++	BOOLEAN cancelled;
++
++	if (peer->WaitPeerBTMReqTimer.Valid) {
++		timer_shutdown_sync(&peer->WaitPeerBTMReqTimer.TimerObj);
++		RTMPReleaseTimer(&peer->WaitPeerBTMReqTimer, &cancelled);
++	}
++	if (peer->WaitPeerBTMRspTimer.Valid) {
++		timer_shutdown_sync(&peer->WaitPeerBTMRspTimer.TimerObj);
++		RTMPReleaseTimer(&peer->WaitPeerBTMRspTimer, &cancelled);
++	}
++}
++
++static VOID expire_btm_peer(PRTMP_ADAPTER pAd, MLME_QUEUE_ELEM *elem)
++{
++	BTM_EVENT_DATA *event = (BTM_EVENT_DATA *)elem->Msg;
++	PWNM_CTRL ctrl = &pAd->ApCfg.MBSSID[event->ControlIndex].WNMCtrl;
++	BTM_PEER_ENTRY *peer, *next;
++	INT32 ret;
++
++	RTMP_SEM_EVENT_WAIT(&ctrl->BTMPeerListLock, ret);
++	DlListForEachSafe(peer, next, &ctrl->BTMPeerList, BTM_PEER_ENTRY, List) {
++		if (!MAC_ADDR_EQUAL(peer->PeerMACAddr, event->PeerMACAddr))
++			continue;
++		DlListDel(&peer->List);
++		release_btm_timers(peer);
++		os_free_mem(peer);
++		break;
++	}
++	RTMP_SEM_EVENT_UP(&ctrl->BTMPeerListLock);
++}
+@@ -2378,0 +2419 @@
++			release_btm_timers(BTMPeerEntry);
+@@ -2686 +2727 @@
+-	BOOLEAN WNMBTMEnable = TRUE;
++	BOOLEAN WNMBTMEnable;
+@@ -2694,4 +2735 @@
+-#ifndef CONFIG_HOTSPOT_R2
+-		if (pWNMCtrl->WNMBTMEnable)
+-			WNMBTMEnable = pWNMCtrl->WNMBTMEnable;
+-#endif
++		WNMBTMEnable = pWNMCtrl->WNMBTMEnable;
+@@ -2745 +2783,0 @@
+-	BOOLEAN Cancelled;
+@@ -2756,8 +2793 @@
+-			RTMPCancelTimer(&BTMPeerEntry->WaitPeerBTMReqTimer,
+-					&Cancelled);
+-			RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMReqTimer,
+-					 &Cancelled);
+-			RTMPCancelTimer(&BTMPeerEntry->WaitPeerBTMRspTimer,
+-					&Cancelled);
+-			RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMRspTimer,
+-					 &Cancelled);
++			release_btm_timers(BTMPeerEntry);
+@@ -2875 +2905,6 @@
+-#endif /* CONFIG_11KV_API_SUPPORT */
++#elif defined(BAND_STEERING)
++	StateMachineSetAction(S, WAIT_BTM_REQ, BTM_REQ_TIMEOUT,
++			      (STATE_MACHINE_FUNC)expire_btm_peer);
++	StateMachineSetAction(S, WAIT_PEER_BTM_RSP, PEER_BTM_RSP_TIMEOUT,
++			      (STATE_MACHINE_FUNC)expire_btm_peer);
++#endif
+--- a/mt_wifi/embedded/ap/ap_band_steering.c
++++ b/mt_wifi/embedded/ap/ap_band_steering.c
+@@ -2772,0 +2773,6 @@
++		BUILD_BUG_ON(sizeof(struct btm_req_data) != 14);
++		BUILD_BUG_ON(sizeof(RRM_NEIGHBOR_REP_INFO) != 13);
++		if (!table || !table->bEnabled || apidx >= pAd->ApCfg.BssidNum ||
++		    !pAd->ApCfg.MBSSID[apidx].WNMCtrl.WNMBTMEnable ||
++		    cmd_data->command_id != OID_802_11_WNM_CMD_SEND_BTM_REQ)
++			return BND_STRG_INVALID_ARG;
+@@ -2801 +2807,2 @@
+-			}
++			} else
++				return BND_STRG_INVALID_ARG;
+@@ -2924,0 +2932,2 @@
++	if (IsFound)
++		return;
+@@ -3024 +3033,4 @@
+-	MlmeEnqueue(pAd, BTM_STATE_MACHINE, BTM_REQ, Len, Buf, 0);
++	if (!MlmeEnqueue(pAd, BTM_STATE_MACHINE, BTM_REQ, Len, Buf, 0)) {
++		os_free_mem(Buf);
++		goto error1;
++	}

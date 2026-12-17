@@ -1,0 +1,40 @@
+--- a/mt_wifi/embedded/common/cmm_cfg.c
++++ b/mt_wifi/embedded/common/cmm_cfg.c
+@@ -1226,2 +1226,4 @@
+-			pInfConf->virtual_if_up_handler(
++			Status = pInfConf->virtual_if_up_handler(
+ 				pInfConf->operation_dev_p);
++			if (Status != NDIS_STATUS_SUCCESS)
++				VIRTUAL_IF_DEC(pAd);
+@@ -1255 +1257 @@
+-			pInfConf->virtual_if_init_handler(
++			Status = pInfConf->virtual_if_init_handler(
+--- a/mt_wifi/os/linux/rt_main_dev.c
++++ b/mt_wifi/os/linux/rt_main_dev.c
+@@ -428,0 +429,2 @@
++			wdev_if_up_down(pAd, wdev, FALSE);
++			return -EIO;
+--- a/mt_wifi/embedded/ap/ap_mbss_inf.c
++++ b/mt_wifi/embedded/ap/ap_mbss_inf.c
+@@ -136,2 +136,4 @@
+-	if (VIRTUAL_IF_UP(pAd, pDev) != 0)
++	if (VIRTUAL_IF_UP(pAd, pDev) != 0) {
++		VIRTUAL_IF_DEINIT(pAd, pDev);
+ 		return -1;
++	}
+--- a/mt_wifi/embedded/ap/ap_apcli_inf.c
++++ b/mt_wifi/embedded/ap/ap_apcli_inf.c
+@@ -115,2 +115,4 @@
+-	if (VIRTUAL_IF_UP(pAd, pDev) != 0)
++	if (VIRTUAL_IF_UP(pAd, pDev) != 0) {
++		VIRTUAL_IF_DEINIT(pAd, pDev);
+ 		return -1;
++	}
+--- a/mt_wifi/embedded/ap/ap_wds_inf.c
++++ b/mt_wifi/embedded/ap/ap_wds_inf.c
+@@ -73,2 +73,4 @@
+-	if (VIRTUAL_IF_UP(pAd, pDev) != 0)
++	if (VIRTUAL_IF_UP(pAd, pDev) != 0) {
++		VIRTUAL_IF_DEINIT(pAd, pDev);
+ 		return -1;
++	}

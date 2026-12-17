@@ -1,0 +1,78 @@
+--- a/mt7603_wifi/os/linux/rt_main_dev.c
++++ b/mt7603_wifi/os/linux/rt_main_dev.c
+@@ -48,0 +49,2 @@
++MODULE_DESCRIPTION("MediaTek MT7603E AP driver for Redmi AC2100");
++MODULE_VERSION("4.1.2.0");
+@@ -289,4 +291,2 @@
+-	if (load_dev_l1profile(pAd) == NDIS_STATUS_SUCCESS)
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_INFO, ("load l1profile succeed!\n"));
+-	else
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_ERROR, ("load l1profile failed!\n"));
++	if (load_dev_l1profile(pAd) != NDIS_STATUS_SUCCESS)
++		return -EINVAL;
+@@ -301 +301,3 @@
+-	RtmpOSIRQRequest(net_dev);
++	retval = RtmpOSIRQRequest(net_dev);
++	if (retval)
++		return retval;
+--- a/mt7603_wifi/os/linux/rt_profile.c
++++ b/mt7603_wifi/os/linux/rt_profile.c
+@@ -299,0 +300,2 @@
++	if (!tmpbuf)
++		return NDIS_STATUS_FAILURE;
+@@ -537 +539 @@
+-			("%s() Open file \"%s\" failed, try embedded default!\n", __func__, L1_PROFILE_PATH));
++			("%s() Cannot open %s\n", __func__, L1_PROFILE_PATH));
+@@ -543,4 +545,3 @@
+-		if (retval == 0) {
+-			MTWF_LOG(DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_OFF,
+-				("%s() Read file \"%s\" fail! use default setting (%d)\n", __func__,
+-				L1_PROFILE_PATH, retval));
++		if (retval <= 0 || retval == buf_size - 1) {
++			RtmpOSFileClose(srcf);
++			pr_err("mt7603e: invalid %s length %d\n", L1_PROFILE_PATH, retval);
+@@ -702,2 +703 @@
+-					RTMPSetProfileParameters(pAd, buffer);
+-					retval = NDIS_STATUS_SUCCESS;
++					retval = RTMPSetProfileParameters(pAd, buffer);
+@@ -705,2 +705,3 @@
+-				else
+-					DBGPRINT(RT_DEBUG_ERROR, ("Read file \"%s\" failed(errCode=%d)!\n", src, retval));
++				else {
++					retval = NDIS_STATUS_FAILURE;
++				}
+--- a/mt7603_wifi/os/linux/rt_linux.c
++++ b/mt7603_wifi/os/linux/rt_linux.c
+@@ -848,2 +848 @@
+-	filp_close(osfd, NULL);
+-	return 0;
++	return filp_close(osfd, NULL);
+--- a/mt7603_wifi/common/wnm.c
++++ b/mt7603_wifi/common/wnm.c
+@@ -143,0 +144,2 @@
++	if (!buf)
++		return;
+@@ -1601 +1603,5 @@
+-	printk("%s\n", __FUNCTION__);
++	if (Elem->MsgLen < offsetof(WNM_FRAME, u.BTM_RSP.DialogToken) + 3)
++		return;
++	VarLen = Elem->MsgLen - offsetof(WNM_FRAME, u.BTM_RSP.DialogToken);
++	if (VarLen > U8_MAX - sizeof(struct btm_rsp_data))
++		return;
+@@ -1627,4 +1633,6 @@
+-		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, WNMFrame->Hdr.Addr2))
++		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, WNMFrame->Hdr.Addr2) &&
++		    BTMPeerEntry->DialogToken == WNMFrame->u.BTM_RSP.DialogToken) {
+ 			IsFound = TRUE;
+-		
+-		break;
++			DlListDel(&BTMPeerEntry->List);
++			break;
++		}
+@@ -1642,3 +1650,0 @@
+-	RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
+-	DlListDel(&BTMPeerEntry->List);
+-	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+@@ -1649,2 +1654,0 @@
+-	VarLen = Elem->MsgLen -
+-		(sizeof(HEADER_802_11) + 1 + sizeof(WNMFrame->u.BTM_RSP)) + 1;

@@ -1,0 +1,86 @@
+--- a/mt7603_wifi/ap/ap_band_steering.c
++++ b/mt7603_wifi/ap/ap_band_steering.c
+@@ -2030,2 +2030,3 @@
+ 	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++	RTMP_MLME_HANDLER(pAd);
+ 	return 0;
+--- a/mt7603_wifi/common/wnm.c
++++ b/mt7603_wifi/common/wnm.c
+@@ -1600 +1600,3 @@
++static void rm2100_release_wnm_timer(RALINK_TIMER_STRUCT *timer);
++
+ static VOID ReceiveBTMRsp(IN PRTMP_ADAPTER pAd,
+@@ -1609 +1611 @@
+-	BOOLEAN IsFound = FALSE, Cancelled;
++	BOOLEAN IsFound = FALSE;
+@@ -1658,2 +1660 @@
+-	RTMPCancelTimer(&BTMPeerEntry->WaitPeerBTMRspTimer, &Cancelled);
+-	RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMRspTimer, &Cancelled);
++	rm2100_release_wnm_timer(&BTMPeerEntry->WaitPeerBTMRspTimer);
+@@ -1746,2 +1747,3 @@
+-	MlmeEnqueue(pAd, BTM_STATE_MACHINE, BTM_REQ_TIMEOUT,
+-		sizeof(BTM_EVENT_DATA), &event, 0);
++	if (MlmeEnqueue(pAd, BTM_STATE_MACHINE, BTM_REQ_TIMEOUT,
++			sizeof(BTM_EVENT_DATA), &event, 0))
++		RTMP_MLME_HANDLER(pAd);
+@@ -1778,2 +1780,3 @@
+-	MlmeEnqueue(pAd, BTM_STATE_MACHINE, PEER_BTM_RSP_TIMEOUT,
+-		sizeof(BTM_EVENT_DATA), &event, 0);
++	if (MlmeEnqueue(pAd, BTM_STATE_MACHINE, PEER_BTM_RSP_TIMEOUT,
++			sizeof(BTM_EVENT_DATA), &event, 0))
++		RTMP_MLME_HANDLER(pAd);
+@@ -1850,5 +1853 @@
+-	if (BTMPeerEntry->WaitPeerBTMReqTimer.Valid) {
+-		BOOLEAN cancelled;
+-
+-		RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMReqTimer, &cancelled);
+-	}
++	rm2100_release_wnm_timer(&BTMPeerEntry->WaitPeerBTMReqTimer);
+@@ -2156 +2155,0 @@
+-	BOOLEAN Cancelled;
+@@ -2167,24 +2165,11 @@
+-		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, &event.PeerMACAddr[0]))
+-			break;
+-	}
+-	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+-
+-	/*
+-	 * no other place to delete BTMPeerEntry when receive btm query;
+-	 * so here must exist BTMPeerEntry
+-	 */
+-	if (BTMPeerEntry->WaitPeerBTMRspTimer.Valid) {
+-		DBGPRINT(RT_DEBUG_OFF,
+-				("%s receive btm req and set btm rsp timer no need to delete BTMPeerEntry\n",
+-				__func__));
+-	} else {
+-		/*timeout; need delete BTMPeerEntry*/
+-		DBGPRINT(RT_DEBUG_OFF,
+-				("%s receive btm req timeout the uplayer does not send btm req in time\n",
+-				 __func__));
+-		RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
++		if (!MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, event.PeerMACAddr) ||
++		    BTMPeerEntry->DialogToken != event.u.BTM_REQ_DATA.DialogToken ||
++		    !BTMPeerEntry->WaitPeerBTMReqTimer.Valid)
++			continue;
+ 		DlListDel(&BTMPeerEntry->List);
+ 		RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+-		RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMReqTimer, &Cancelled);
++		rm2100_release_wnm_timer(&BTMPeerEntry->WaitPeerBTMReqTimer);
+ 		os_free_mem(NULL, BTMPeerEntry);
++		return;
+ 	}
++	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+@@ -2202 +2187,0 @@
+-	BOOLEAN Cancelled;
+@@ -2215 +2199,4 @@
+-		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, &event.PeerMACAddr[0])) {
++		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, event.PeerMACAddr) &&
++		    BTMPeerEntry->DialogToken == event.u.PEER_BTM_RSP_DATA.DialogToken &&
++		    BTMPeerEntry->WaitPeerBTMRspTimer.Valid) {
++			DlListDel(&BTMPeerEntry->List);
+@@ -2235,4 +2222 @@
+-	RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
+-	DlListDel(&BTMPeerEntry->List);
+-	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+-	RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMRspTimer, &Cancelled);
++	rm2100_release_wnm_timer(&BTMPeerEntry->WaitPeerBTMRspTimer);

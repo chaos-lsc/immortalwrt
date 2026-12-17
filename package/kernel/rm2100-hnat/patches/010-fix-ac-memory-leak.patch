@@ -1,0 +1,37 @@
+From: jumptosun
+Subject: fix ac memory leak
+Upstream: https://github.com/jumptosun/immortalwrt/commit/019c58993cdacc57274ba0f06a62a1598aff7c62
+
+--- a/hnat_nf_hook.c
++++ b/hnat_nf_hook.c
+@@ -36,4 +36,5 @@
+ #define do_ge2ext_fast(dev, skb)                                               \
+ 	((IS_LAN(dev) || IS_WAN(dev) || IS_PPD(dev) || IS_EXT(dev)) && \
++	 is_magic_tag_valid(skb) && \
+ 	 skb_hnat_is_hashed(skb) && \
+ 	 skb_hnat_reason(skb) == HIT_BIND_FORCE_TO_CPU)
+@@ -497,7 +498,15 @@
+ 	dev = get_dev_from_index(index);
+ 	if (!dev) {
+-		trace_printk("%s: called from %s. Get wifi interface fail\n",
+-			     __func__, func);
+-		return 0;
++		/* EXT (wifi) device absent. Do NOT return 0 here: callers treat
++		 * 0 as "already consumed" and answer NF_STOLEN, leaving the skb
++		 * unclaimed forever (memory leak). Fall through to the existing
++		 * ext-down path below to invalidate the PPE entry and return
++		 * failure, so the caller drops (and frees) this skb.
++		 */
++		printk_ratelimited(KERN_WARNING
++				   "%s: EXT device missing (index=%x, func=%s), invalidating "
++				   "ppe entry and dropping packet\n",
++				   __func__, index, func);
++		goto ext_down;
+ 	}
+ 
+@@ -551,3 +560,4 @@
+-	/*if external devices is down, invalidate related ppe entry*/
++	/*if external devices is down (or missing), invalidate related ppe entry*/
++ext_down:
+ 	if (entry_hnat_is_bound(entry)) {
+ 		entry->bfib1.state = INVALID;

@@ -1,0 +1,149 @@
+--- a/mt_wifi/include/os/rt_linux.h
++++ b/mt_wifi/include/os/rt_linux.h
+@@ -73 +73 @@
+-#include <asm/unaligned.h> /* for get_unaligned() */
++#include <linux/unaligned.h>
+@@ -343 +343,0 @@
+-	mm_segment_t fs;
+--- a/mt_wifi/embedded/ap/ap_mlme.c
++++ b/mt_wifi/embedded/ap/ap_mlme.c
+@@ -29 +29 @@
+-#include <stdarg.h>
++#include <linux/stdarg.h>
+--- a/mt_wifi/embedded/common/mlme.c
++++ b/mt_wifi/embedded/common/mlme.c
+@@ -29 +29 @@
+-#include <stdarg.h>
++#include <linux/stdarg.h>
+--- a/mt_wifi/embedded/common/rt_os_util.c
++++ b/mt_wifi/embedded/common/rt_os_util.c
+@@ -159 +159 @@
+-	return prandom_u32();
++	return get_random_u32();
+--- a/mt_wifi/os/linux/rt_linux.c
++++ b/mt_wifi/os/linux/rt_linux.c
+@@ -252 +252 @@
+-		*pCancelled = del_timer_sync(pTimer);
++		*pCancelled = timer_delete_sync(pTimer);
+@@ -800 +800 @@
+-	return __kernel_write(osfd, pDataPtr, (size_t)writeLen, &osfd->f_pos);
++	return kernel_write(osfd, pDataPtr, writeLen, &osfd->f_pos);
+@@ -829,4 +829 @@
+-		pOSFSInfo->fs = get_fs();
+-		set_fs(KERNEL_DS);
+ 	} else {
+-		set_fs(pOSFSInfo->fs);
+@@ -1227 +1224 @@
+-	os_move_mem(net_dev->dev_addr, pMacAddr, 6);
++	eth_hw_addr_set(net_dev, pMacAddr);
+@@ -1513,2 +1510 @@
+-		os_move_mem(pNetDev->dev_addr, &pDevOpHook->devAddr[0],
+-			    MAC_ADDR_LEN);
++		eth_hw_addr_set(pNetDev, pDevOpHook->devAddr);
+@@ -1704 +1700,0 @@
+-	mm_segment_t orig_fs;
+@@ -1713,2 +1708,0 @@
+-	orig_fs = get_fs();
+-	set_fs(KERNEL_DS);
+@@ -1744 +1737 @@
+-				__kernel_write(file_w, msg, strlen(msg),
++				kernel_write(file_w, msg, strlen(msg),
+@@ -1763 +1756,0 @@
+-	set_fs(orig_fs);
+@@ -1772 +1764,0 @@
+-	mm_segment_t orig_fs;
+@@ -1782,2 +1773,0 @@
+-	orig_fs = get_fs();
+-	set_fs(KERNEL_DS);
+@@ -1812 +1801 @@
+-				__kernel_write(file_w, msg, strlen(msg),
++				kernel_write(file_w, msg, strlen(msg),
+@@ -1832 +1821,0 @@
+-	set_fs(orig_fs);
+@@ -1840,4 +1828,0 @@
+-	mm_segment_t orig_fs;
+-
+-	orig_fs = get_fs();
+-	set_fs(KERNEL_DS);
+@@ -1865 +1849 @@
+-			__kernel_write(file_w, pBuf, BufLen, &file_w->f_pos);
++			kernel_write(file_w, pBuf, BufLen, &file_w->f_pos);
+@@ -1875 +1859,0 @@
+-	set_fs(orig_fs);
+--- a/mt_wifi/os/linux/pci_main_dev.c
++++ b/mt_wifi/os/linux/pci_main_dev.c
+@@ -257,24 +257,2 @@
+-#if defined(PLATFORM_M_STB)
+-	if (IS_ENABLED(CONFIG_ARM64) && (!IS_ENABLED(CONFIG_ZONE_DMA))) {
+-		if ((rv = pci_set_dma_mask(pdev, DMA_BIT_MASK(64))) != 0) {
+-			MTWF_LOG(DBG_CAT_HIF, CATHIF_PCI, DBG_LVL_ERROR,
+-				 ("set DMA mask failed!errno=%d\n", rv));
+-			return rv;
+-		}
+-
+-		if ((rv = pci_set_consistent_dma_mask(pdev,
+-						      DMA_BIT_MASK(64))) != 0) {
+-			MTWF_LOG(DBG_CAT_HIF, CATHIF_PCI, DBG_LVL_ERROR,
+-				 ("set DMA consistent mask failed!errno=%d\n",
+-				  rv));
+-			return rv;
+-		}
+-	} else
+-#endif
+-		if (!pci_set_dma_mask(pdev, DMA_BIT_MASK(32))) {
+-		/*
+-		 * pci_set_consistent_dma_mask() will always be able to set the same
+-		 * or a smaller mask as pci_set_dma_mask()
+-		 */
+-		pci_set_consistent_dma_mask(pdev, DMA_BIT_MASK(32));
+-	} else {
++	rv = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
++	if (rv) {
+--- a/mt_wifi/os/linux/rt_rbus_pci_util.c
++++ b/mt_wifi/os/linux/rt_rbus_pci_util.c
+@@ -23 +23,2 @@
+-VOID *alloc_rx_buf_1k(void *hif_resource);
++VOID *alloc_rx_buf_1k(void *hif_resource);
++VOID free_rx_buf_1k(void *hif_resource);
+@@ -118 +119,12 @@
+-		*pa = dma_map_single(pdev, *va, size, PCI_DMA_FROMDEVICE);
++		*pa = dma_map_single(pdev, *va, size, DMA_FROM_DEVICE);
++		if (dma_mapping_error(pdev, *pa)) {
++			if (type == DYNAMIC_PAGE_ALLOC)
++				DEV_FREE_FRAG_BUF(pkt);
++			else if (type == PRE_SLAB_ALLOC)
++				free_rx_buf_1k(reserved);
++			else
++				dev_kfree_skb_any(pkt);
++			*va = NULL;
++			*pa = 0;
++			return NULL;
++		}
+@@ -139 +139 @@
+-		direction = PCI_DMA_TODEVICE;
++		direction = DMA_TO_DEVICE;
+@@ -142 +142 @@
+-		direction = PCI_DMA_FROMDEVICE;
++		direction = DMA_FROM_DEVICE;
+@@ -174 +174 @@
+-		direction = PCI_DMA_TODEVICE;
++		direction = DMA_TO_DEVICE;
+@@ -177 +177 @@
+-		direction = PCI_DMA_FROMDEVICE;
++		direction = DMA_FROM_DEVICE;
+--- a/mt_wifi/os/linux/ap_ioctl.c
++++ b/mt_wifi/os/linux/ap_ioctl.c
+@@ -76,3 +76,5 @@
+ #ifdef CONFIG_APSTA_MIXED_SUPPORT
++#include <rm2100-wext.h>
+ const struct iw_handler_def rt28xx_ap_iw_handler_def = {
++	RM2100_WEXT_HANDLERS,
+ #define N(a) (sizeof(a) / sizeof(a[0]))
+--- a/mt_wifi/embedded/include/rtmp_timer.h
++++ b/mt_wifi/embedded/include/rtmp_timer.h
+@@ -114 +114 @@
+-			from_timer(_pTimer, _timer, _timer);                   \
++			timer_container_of(_pTimer, _timer, TimerObj);         \
+@@ -148 +148 @@
+-			from_timer(pTimer, _timer, TimerObj);                  \
++			timer_container_of(pTimer, _timer, TimerObj);          \

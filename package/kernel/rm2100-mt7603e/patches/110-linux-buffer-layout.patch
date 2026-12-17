@@ -1,0 +1,85 @@
+--- a/mt7603_wifi/include/oid.h
++++ b/mt7603_wifi/include/oid.h
+@@ -1736 +1736 @@ struct proxy_arp_entry {
+-	UCHAR ip_addr[0];
++	UCHAR ip_addr[];
+@@ -1870 +1870 @@ typedef struct GNU_PACKED rrm_command_s {
+-	UINT8 command_body[0];
++	UINT8 command_body[];
+--- a/mt7603_wifi/include/dot11i_wpa.h
++++ b/mt7603_wifi/include/dot11i_wpa.h
+@@ -226 +226 @@
+-	UCHAR		KeyData[0];
++	UCHAR		KeyData[];
+--- a/mt7603_wifi/include/rrm_cmm.h
++++ b/mt7603_wifi/include/rrm_cmm.h
+@@ -173 +173 @@
+-	UCHAR Data[0];
++	UCHAR Data[];
+--- a/mt7603_wifi/include/dot11w_pmf.h
++++ b/mt7603_wifi/include/dot11w_pmf.h
+@@ -93 +93 @@ typedef struct GNU_PACKED _PMF_IGTK_KDE
+-	UINT8 IGTK[0];		/* The length of the IGTK */
++	UINT8 IGTK[];
+--- a/mt7603_wifi/include/wnm.h
++++ b/mt7603_wifi/include/wnm.h
+@@ -327 +327 @@
+-			UCHAR WNMNotifyReq[0];
++			UCHAR WNMNotifyReq[];
+@@ -333 +333 @@
+-			UCHAR WNMNotifyRsp[0];
++			UCHAR WNMNotifyRsp[];
+--- a/mt7603_wifi/include/dot11v_wnm.h
++++ b/mt7603_wifi/include/dot11v_wnm.h
+@@ -91,2 +91,2 @@
+-			UCHAR Variable[0];
++			UCHAR Variable[];
+ 		} GNU_PACKED WNM_NOTIFY_REQ;
+--- a/mt7603_wifi/mgmt/mgmt_entrytb.c
++++ b/mt7603_wifi/mgmt/mgmt_entrytb.c
+@@ -1284,3 +1284 @@
+-		NdisZeroMemory(&pAd->MacTab.Size,
+-							sizeof(MAC_TABLE)-
+-							Offsetof(MAC_TABLE, Size));
++		memset_startat(&pAd->MacTab, 0, Size);
+--- a/mt7603_wifi/common/cmm_wpa.c
++++ b/mt7603_wifi/common/cmm_wpa.c
+@@ -3101 +3101 @@
+-			UCHAR	res_buf[res_len];
++			UCHAR	res_buf[LEN_CCMP_HDR + LEN_CCMP_MIC] = {};
+--- a/mt7603_wifi/common/wnm.c
++++ b/mt7603_wifi/common/wnm.c
+@@ -229 +229,3 @@ void wext_send_proxy_arp_event(
+-		varlen += 32;
++		varlen += 32;
++	else
++		return;
+@@ -236,2 +238,4 @@ void wext_send_proxy_arp_event(
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+@@ -3398,3 +3402,13 @@ static VOID SendWNMNotifyReq(
+-	PWNM_CTRL pWNMCtrl = &pAd->ApCfg.MBSSID[Event->ControlIndex].WNMCtrl;
+-	UINT32 FrameLen = 0, VarLen = Event->u.WNM_NOTIFY_REQ_DATA.WNMNotifyReqLen;
++	PWNM_CTRL pWNMCtrl;
++	UINT32 FrameLen = 0, VarLen;
+ 	INT32 Ret;
++
++	if (Elem->MsgLen < sizeof(*Event) ||
++	    Event->ControlIndex >= pAd->ApCfg.BssidNum)
++		return;
++	VarLen = Event->u.WNM_NOTIFY_REQ_DATA.WNMNotifyReqLen;
++	if (VarLen > Elem->MsgLen - sizeof(*Event) || VarLen > U8_MAX - 5 ||
++	    Event->EventType > 2 || (Event->EventType == 1 && VarLen < 3) ||
++	    (Event->EventType == 2 && !VarLen))
++		return;
++	pWNMCtrl = &pAd->ApCfg.MBSSID[Event->ControlIndex].WNMCtrl;
+--- a/mt7603_wifi/ap/ap_cfg.c
++++ b/mt7603_wifi/ap/ap_cfg.c
+@@ -2334 +2334 @@
+-						if ((&wdev->AuthMode) && (&wdev->WpaMixPairCipher))
++						if (wdev->WepStatus != Ndis802_11WEPDisabled)
+@@ -15764 +15764 @@
+-		WNMNotifyPeerEntry->CurrentState = WNM_NOTIFY_REQ;
++		WNMNotifyPeerEntry->CurrentState = WAIT_WNM_NOTIFY_REQ;

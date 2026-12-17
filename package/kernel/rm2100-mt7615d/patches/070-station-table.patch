@@ -1,0 +1,53 @@
+--- a/mt_wifi/embedded/common/cmm_info.c
++++ b/mt_wifi/embedded/common/cmm_info.c
+@@ -6080,6 +6080,7 @@
+-	HTTRANSMIT_SETTING lastTxRate;
++	HTTRANSMIT_SETTING lastTxRate = {};
+ #ifdef RACTRL_FW_OFFLOAD_SUPPORT
+-	EXT_EVENT_TX_STATISTIC_RESULT_T rTxStatResult;
++	EXT_EVENT_TX_STATISTIC_RESULT_T rTxStatResult = {};
+ 
+-	MtCmdGetTxStatistic(pAd, GET_TX_STAT_ENTRY_TX_RATE, 0 /*Don't Care*/,
+-			    pEntry->wcid, &rTxStatResult);
++	if (MtCmdGetTxStatistic(pAd, GET_TX_STAT_ENTRY_TX_RATE, 0,
++				pEntry->wcid, &rTxStatResult) != NDIS_STATUS_SUCCESS)
++		return 0;
+@@ -6113 +6113,0 @@
+-	BOOLEAN need_send = FALSE;
+@@ -6117 +6117,10 @@
+-	/* allocate memory */
++
++	BUILD_BUG_ON(sizeof(RT_802_11_MAC_ENTRY) != 40);
++	BUILD_BUG_ON(offsetof(RT_802_11_MAC_ENTRY, TxRate) != 20);
++	BUILD_BUG_ON(offsetof(RT_802_11_MAC_ENTRY, LastRxRate) != 24);
++	BUILD_BUG_ON(sizeof(RT_802_11_MAC_TABLE) != 3004);
++	if (wrq->u.data.length < sizeof(*pMacTab)) {
++		wrq->u.data.length = 0;
++		return;
++	}
++	wrq->u.data.length = 0;
+@@ -6131,11 +6140,7 @@
+-		if (pEntry->wdev != NULL) {
+-			/* As per new GUI design ifname with index as ra0/ra1/rai0/rai1/... (may not work with older GUI)*/
+-			if (!strcmp(wrq->ifr_ifrn.ifrn_name,
+-				    pEntry->wdev->if_dev->name))
+-				need_send = TRUE;
+-			else
+-				need_send = FALSE;
+-		}
+-		if (IS_ENTRY_CLIENT(pEntry) && (pEntry->Sst == SST_ASSOC) &&
+-		    (need_send == TRUE)) {
++		if (pMacTab->Num >= ARRAY_SIZE(pMacTab->Entry))
++			break;
++		if (IS_ENTRY_CLIENT(pEntry) && pEntry->Sst == SST_ASSOC &&
++		    pEntry->wdev && pEntry->wdev->if_dev &&
++		    !strcmp(wrq->ifr_ifrn.ifrn_name,
++			    pEntry->wdev->if_dev->name)) {
+ 			pDst = &pMacTab->Entry[pMacTab->Num];
+@@ -6164,3 +6169,5 @@
+-	if (copy_to_user(wrq->u.data.pointer, pMacTab, wrq->u.data.length))
++	if (copy_to_user(wrq->u.data.pointer, pMacTab, wrq->u.data.length)) {
++		wrq->u.data.length = 0;
+ 		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_TRACE,
+ 			 ("%s: copy_to_user() fail\n", __func__));
++	}

@@ -1,0 +1,203 @@
+Keep the SDK packet descriptor with the copied header fields. Serialize
+the FE lifetime with registration of the external RM2100 PPE driver.
+
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -1085,6 +1085,10 @@ struct sk_buff {
+ #ifdef CONFIG_KCOV
+ 	u64			kcov_handle;
+ #endif
++
++#ifdef CONFIG_RM2100_SDK_HNAT
++	__u32			rm2100_hnat[3];
++#endif
+ 
+ 	); /* end headers group */
+ 
+--- a/drivers/net/ethernet/mediatek/Kconfig
++++ b/drivers/net/ethernet/mediatek/Kconfig
+@@ -25,6 +25,16 @@ config NET_MEDIATEK_SOC
+ 	  This driver supports the gigabit ethernet MACs in the
+ 	  MediaTek SoC family.
+ 
++config RM2100_SDK_HNAT
++	bool "Xiaomi Redmi Router AC2100 SDK HNAT interface"
++	depends on SOC_MT7621 && NET_MEDIATEK_SOC=y
++	depends on BRIDGE && NETFILTER
++	select NETFILTER_FAMILY_BRIDGE
++	help
++	  Provide the packet metadata and frame engine callbacks required
++	  by the external SDK HNAT module on the Xiaomi Redmi Router AC2100.
++	  The Ethernet driver owns the frame engine register mapping.
++
+ config NET_MEDIATEK_STAR_EMAC
+ 	tristate "MediaTek STAR Ethernet MAC support"
+ 	select PHYLIB
+--- a/drivers/net/ethernet/mediatek/Makefile
++++ b/drivers/net/ethernet/mediatek/Makefile
+@@ -11,3 +11,4 @@ mtk_eth-$(CONFIG_NET_MEDIATEK_SOC_WED) += mtk_wed_debugfs.o
+ endif
+ obj-$(CONFIG_NET_MEDIATEK_SOC_WED) += mtk_wed_ops.o
+ obj-$(CONFIG_NET_MEDIATEK_STAR_EMAC) += mtk_star_emac.o
++obj-$(CONFIG_RM2100_SDK_HNAT) += rm2100_hnat.o
+--- /dev/null
++++ b/drivers/net/ethernet/mediatek/rm2100_hnat.c
+@@ -0,0 +1,158 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/device/devres.h>
++#include <linux/dma-mapping.h>
++#include <linux/export.h>
++#include <linux/mutex.h>
++#include <linux/netdevice.h>
++#include <linux/of.h>
++#include <linux/rcupdate.h>
++#include <linux/rm2100_hnat.h>
++#include <linux/rtnetlink.h>
++
++/* 所有写操作按 RTNL、hnat_lock 的顺序获取锁，收包路径仅使用 RCU。 */
++static DEFINE_MUTEX(hnat_lock);
++static const struct rm2100_hnat_ops *hnat_owner;
++static const struct rm2100_hnat_ops __rcu *hnat_active;
++static void __iomem *fe_base;
++static struct device *fe_dma_dev;
++
++#define HNAT_TABLE_BYTES (RM2100_HNAT_ENTRIES * RM2100_HNAT_ENTRY_SIZE)
++
++struct hnat_table {
++	void *cpu;
++	dma_addr_t dma;
++};
++
++/* FE 移除时才释放表，模块卸载和 FE 复位期间保留 DMA 地址。 */
++static void hnat_table_release(struct device *dev, void *res)
++{
++	struct hnat_table *table = res;
++
++	dma_free_coherent(dev, HNAT_TABLE_BYTES, table->cpu, table->dma);
++}
++
++static int hnat_start(const struct rm2100_hnat_ops *ops, void __iomem *base,
++		      struct device *dma_dev)
++{
++	struct hnat_table *table;
++	int ret;
++
++	lockdep_assert_held(&hnat_lock);
++	table = devres_find(dma_dev, hnat_table_release, NULL, NULL);
++	if (!table) {
++		ret = dma_set_coherent_mask(dma_dev, DMA_BIT_MASK(32));
++		if (ret)
++			return ret;
++		table = devres_alloc(hnat_table_release, sizeof(*table), GFP_KERNEL);
++		if (!table)
++			return -ENOMEM;
++		table->cpu = dma_alloc_coherent(dma_dev, HNAT_TABLE_BYTES,
++						&table->dma, GFP_KERNEL);
++		if (!table->cpu) {
++			devres_free(table);
++			return -ENOMEM;
++		}
++		devres_add(dma_dev, table);
++	}
++
++	ret = ops->fe_start(base, table->cpu, table->dma);
++	if (!ret)
++		rcu_assign_pointer(hnat_active, ops);
++	return ret;
++}
++
++static void hnat_stop(void)
++{
++	if (!rcu_access_pointer(hnat_active))
++		return;
++
++	RCU_INIT_POINTER(hnat_active, NULL);
++	synchronize_net();
++	hnat_owner->fe_stop();
++}
++
++int rm2100_hnat_register(const struct rm2100_hnat_ops *ops)
++{
++	int ret = 0;
++
++	if (!ops || !ops->eth_rx || !ops->fe_start || !ops->fe_stop)
++		return -EINVAL;
++	if (!of_machine_is_compatible("xiaomi,redmi-router-ac2100"))
++		return -ENODEV;
++
++	rtnl_lock();
++	mutex_lock(&hnat_lock);
++	if (hnat_owner)
++		ret = -EBUSY;
++	else if (fe_base)
++		ret = hnat_start(ops, fe_base, fe_dma_dev);
++	if (!ret)
++		hnat_owner = ops;
++	mutex_unlock(&hnat_lock);
++	rtnl_unlock();
++	return ret;
++}
++EXPORT_SYMBOL_GPL(rm2100_hnat_register);
++
++void rm2100_hnat_unregister(const struct rm2100_hnat_ops *ops)
++{
++	rtnl_lock();
++	mutex_lock(&hnat_lock);
++	if (hnat_owner == ops) {
++		hnat_stop();
++		hnat_owner = NULL;
++	}
++	mutex_unlock(&hnat_lock);
++	rtnl_unlock();
++}
++EXPORT_SYMBOL_GPL(rm2100_hnat_unregister);
++
++int rm2100_hnat_fe_start(void __iomem *base, struct device *dma_dev)
++{
++	int ret = 0;
++
++	ASSERT_RTNL();
++	if (!base || !dma_dev)
++		return -EINVAL;
++
++	mutex_lock(&hnat_lock);
++	if (fe_base)
++		ret = -EBUSY;
++	else if (hnat_owner)
++		ret = hnat_start(hnat_owner, base, dma_dev);
++	if (!ret) {
++		fe_base = base;
++		fe_dma_dev = dma_dev;
++	}
++	mutex_unlock(&hnat_lock);
++	return ret;
++}
++
++void rm2100_hnat_fe_stop(void)
++{
++	ASSERT_RTNL();
++	mutex_lock(&hnat_lock);
++	hnat_stop();
++	fe_base = NULL;
++	fe_dma_dev = NULL;
++	mutex_unlock(&hnat_lock);
++}
++
++bool rm2100_hnat_active(void)
++{
++	return smp_load_acquire(&hnat_active) != NULL;
++}
++EXPORT_SYMBOL_GPL(rm2100_hnat_active);
++
++bool rm2100_hnat_eth_rx(struct sk_buff *skb, u32 rxd4)
++{
++	const struct rm2100_hnat_ops *ops;
++	bool taken = false;
++
++	rcu_read_lock();
++	ops = rcu_dereference(hnat_active);
++	if (ops)
++		taken = ops->eth_rx(skb, rxd4);
++	rcu_read_unlock();
++	return taken;
++}

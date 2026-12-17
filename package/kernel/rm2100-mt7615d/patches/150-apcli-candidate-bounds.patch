@@ -1,0 +1,45 @@
+--- a/mt_wifi/embedded/ap/apcli_sync.c
++++ b/mt_wifi/embedded/ap/apcli_sync.c
+@@ -1573,6 +1573,8 @@
+ 						&pAd->ScanTab,
+ 						pApCliEntry->MlmeAux.Bssid,
+ 						pApCliEntry->wdev.channel);
++					if (Bssidx == BSS_NOT_FOUND)
++						goto LabelErr;
+ 					if (ApCliAutoConnectBWAdjust(
+ 						    pAd, &pApCliEntry->wdev,
+ 						    &pAd->ScanTab
+--- a/mt_wifi/embedded/common/cmm_sanity.c
++++ b/mt_wifi/embedded/common/cmm_sanity.c
+@@ -636,4 +636,5 @@
+ #ifdef CONFIG_OWE_SUPPORT
+-			if (NdisEqualMemory(pEid->Octet, OWE_TRANS_OUI, 4)) {
++			if (pEid->Len >= 4 &&
++			    NdisEqualMemory(pEid->Octet, OWE_TRANS_OUI, 4)) {
+ #ifdef APCLI_SUPPORT
+ #ifdef APCLI_OWE_SUPPORT
+--- a/mt_wifi/embedded/security/owe.c
++++ b/mt_wifi/embedded/security/owe.c
+@@ -527,14 +527,18 @@
+ 	BOOLEAN ret = TRUE;
+ 	BOOLEAN has_band_ch_info = FALSE;
+-	UCHAR local_ssid_len = *(owe_vendor_ie + MAC_ADDR_LEN);
++	UCHAR local_ssid_len;
+ 	UCHAR ssid_field_len = sizeof(UCHAR);
+-	UCHAR at_least_length = local_ssid_len + MAC_ADDR_LEN + ssid_field_len;
++	UINT at_least_length;
+ 	UCHAR *pos = owe_vendor_ie;
+ 
+-	/*Sanity check length information*/
+-	if (owe_vendor_ie_len < (local_ssid_len + MAC_ADDR_LEN)) {
++	if (owe_vendor_ie_len < MAC_ADDR_LEN + ssid_field_len)
++		return FALSE;
++	local_ssid_len = owe_vendor_ie[MAC_ADDR_LEN];
++	at_least_length = MAC_ADDR_LEN + ssid_field_len + local_ssid_len;
++	if (local_ssid_len > MAX_LEN_OF_SSID || owe_vendor_ie_len < at_least_length ||
++	    owe_vendor_ie_len == at_least_length + 1) {
+ 		ret = FALSE;
+ 		goto end;
+ 	} else if (owe_vendor_ie_len > at_least_length)
+ 		has_band_ch_info = TRUE; /*remain length */
+ 

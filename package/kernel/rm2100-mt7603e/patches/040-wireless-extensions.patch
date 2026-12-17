@@ -1,0 +1,52 @@
+--- a/mt7603_wifi/os/linux/ap_ioctl.c
++++ b/mt7603_wifi/os/linux/ap_ioctl.c
+@@ -109,3 +109,4 @@
+-#ifdef CONFIG_APSTA_MIXED_SUPPORT
++#include <rm2100-wext.h>
+ const struct iw_handler_def rt28xx_ap_iw_handler_def =
+ {
++	RM2100_WEXT_HANDLERS,
+@@ -119 +119,0 @@
+-#endif /* CONFIG_APSTA_MIXED_SUPPORT */
+@@ -126 +126 @@
+-	RTMP_IOCTL_INPUT_STRUCT rt_wrq, *wrq = &rt_wrq;
++	RTMP_IOCTL_INPUT_STRUCT rt_wrq = {}, *wrq = &rt_wrq;
+@@ -367,2 +367,10 @@
+-				if(access_ok(wrqin->u.data.pointer, wrqin->u.data.length) == TRUE)
+-					Status = RTMP_AP_IoctlHandle(pAd, wrq, CMD_RTPRIV_IOCTL_SET, 0, NULL, 0);
++				char *cmd_buf;
++
++				cmd_buf = memdup_user_nul(wrqin->u.data.pointer,
++							  wrqin->u.data.length);
++				if (IS_ERR(cmd_buf))
++					return PTR_ERR(cmd_buf);
++				wrq->u.data.pointer = cmd_buf;
++				Status = RTMP_AP_IoctlHandle(pAd, wrq,
++						CMD_RTPRIV_IOCTL_SET, 0, NULL, 0);
++				kfree(cmd_buf);
+@@ -374,2 +382,10 @@
+-				if(access_ok(wrqin->u.data.pointer, wrqin->u.data.length) == TRUE)
+-					Status = RTMP_AP_IoctlHandle(pAd, wrq, CMD_RTPRIV_IOCTL_SHOW, 0, NULL, 0);
++				char *cmd_buf;
++
++				cmd_buf = memdup_user_nul(wrqin->u.data.pointer,
++							  wrqin->u.data.length);
++				if (IS_ERR(cmd_buf))
++					return PTR_ERR(cmd_buf);
++				wrq->u.data.pointer = cmd_buf;
++				Status = RTMP_AP_IoctlHandle(pAd, wrq,
++						CMD_RTPRIV_IOCTL_SHOW, 0, NULL, 0);
++				kfree(cmd_buf);
+--- a/mt7603_wifi/ap/ap_cfg.c
++++ b/mt7603_wifi/ap/ap_cfg.c
+@@ -3553 +3553,3 @@
+-			BndStrg_MsgHandle(pAd, wrq, pObj->ioctl_if);
++			Status = BndStrg_MsgHandle(pAd, wrq, pObj->ioctl_if);
++			if (Status > 0)
++				Status = -EINVAL;
+--- a/mt7603_wifi/ap/ap_band_steering.c
++++ b/mt7603_wifi/ap/ap_band_steering.c
+@@ -1686 +1686,2 @@
+-		Status = copy_from_user(&msg_copy, wrq->u.data.pointer, wrq->u.data.length);
++		if (copy_from_user(&msg_copy, wrq->u.data.pointer, wrq->u.data.length))
++			return -EFAULT;

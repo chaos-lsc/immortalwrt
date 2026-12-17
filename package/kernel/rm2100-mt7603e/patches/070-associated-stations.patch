@@ -1,0 +1,122 @@
+--- a/mt7603_wifi/ap/ap_band_steering.c
++++ b/mt7603_wifi/ap/ap_band_steering.c
+@@ -1177,3 +1177,5 @@
+-		if (ie_list->ht_cap_len > 0) {
++		if (ie_list ? ie_list->ht_cap_len > 0 : IS_HT_STA(pEntry)) {
+ 			cli_assoc->bAllowStaConnectInHt = TRUE;
+-			RxMCSBitmask = *(UINT32 *)(ie_list->HTCapability.MCSSet);
++			RxMCSBitmask = get_unaligned_le32(ie_list ?
++				ie_list->HTCapability.MCSSet :
++				pEntry->HTCapability.MCSSet);
+@@ -1188 +1190 @@
+-		cli_assoc->bWpsAssoc = ie_list->bWscCapable;
++		cli_assoc->bWpsAssoc = ie_list ? ie_list->bWscCapable : pEntry->bWscCapable;
+@@ -1589,4 +1591,6 @@
++	BOOLEAN replay = onoff->OnOff && !table->bEnabled &&
++		onoff->BndStrgMode == POST_CONNECTION_STEERING;
++
+ 	if (onoff->OnOff && (table->bEnabled ^ onoff->OnOff)) {
+-		/* disconnect all connected STA to keep the link status
+-		 * between bndstrg daemon and driver
+-		 */
++		if (replay)
++			goto notify;
+@@ -1609 +1613,2 @@
++notify:
+ 		BndStrg_Send_NeighborReport(pAd, table);
+@@ -1630 +1635,13 @@
+-				return;
++
++	if (!replay)
++		return;
++
++	NdisAcquireSpinLock(&pAd->MacTabLock);
++	for (i = 1; i < MAX_LEN_OF_MAC_TABLE; i++) {
++		MAC_TABLE_ENTRY *sta = &pAd->MacTab.Content[i];
++
++		if (IS_ENTRY_CLIENT(sta) && sta->Sst == SST_ASSOC &&
++		    sta->func_tb_idx < pAd->ApCfg.BssidNum)
++			BndStrg_UpdateEntry(pAd, sta, NULL, TRUE);
++	}
++	NdisReleaseSpinLock(&pAd->MacTabLock);
+@@ -1671 +1688,0 @@
+-	INT Status = NDIS_STATUS_SUCCESS;
+@@ -1681 +1697,4 @@
+-	if (wrq->u.data.length > sizeof(BNDSTRG_MSG)) {
++	BUILD_BUG_ON(sizeof(BNDSTRG_MSG) != 80);
++	BUILD_BUG_ON(offsetof(BNDSTRG_MSG, data) != 8);
++
++	if (wrq->u.data.length != sizeof(BNDSTRG_MSG)) {
+@@ -1734 +1754,2 @@
+-				if (pEntry && apidx == pEntry->func_tb_idx &&
++				if (table->BndStrgMode != POST_CONNECTION_STEERING &&
++				    pEntry && apidx == pEntry->func_tb_idx &&
+@@ -1795 +1816,3 @@
+-			hex_dump("BNDSTRG_WNM_BTM MSG", (unsigned char *)msg, sizeof(BNDSTRG_MSG));
++			if (cmd_data->command_len >
++			    sizeof(msg->data.wnm_cmd_data) - sizeof(*cmd_data))
++				return -EINVAL;
+@@ -1801,2 +1824,7 @@
+ 				req_data = (struct btm_req_data *)cmd_data->command_body;
++				if (req_data->btm_req_len != 4 ||
++				    cmd_data->command_len != sizeof(*req_data) + 4 +
++					sizeof(RRM_NEIGHBOR_REP_INFO))
++					return -EINVAL;
++
+ 				request_mode = (unsigned char *)req_data->btm_req;
+@@ -1808,7 +1835,6 @@
+-				if (pEntry != NULL) {
+-					BndStrg_send_BTM_req(pAd,
+-						req_data->peer_mac_addr,
+-						req_data->btm_req,
+-						req_data->btm_req_len,
+-						table);
+-				}
++				if (!pEntry || !IS_ENTRY_CLIENT(pEntry) ||
++				    pEntry->Sst != SST_ASSOC || pEntry->func_tb_idx != apidx ||
++				    !pEntry->BssTransitionManmtSupport)
++					return -ENOENT;
++				BndStrg_send_BTM_req(pAd, req_data->peer_mac_addr,
++					req_data->btm_req, req_data->btm_req_len, table);
+@@ -1884 +1915 @@
+-	UCHAR *Buf;
++	UCHAR Buf[sizeof(BTM_EVENT_DATA) + 4 + 2 + sizeof(RRM_NEIGHBOR_REP_INFO) + 3] = {};
+@@ -1898 +1924,2 @@
+-	MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_OFF, ("%s\n", __func__));
++	if (BTMReqLen != 4)
++		return;
+@@ -1933,19 +1965,0 @@
+-#ifdef DOT11K_RRM_SUPPORT
+-	os_alloc_mem(NULL, (UCHAR **)&Buf, sizeof(*Event) + BTMReqLen + sizeof(RRM_NEIGHBOR_REP_INFO) + 3);
+-	/* Size 3 is for the preference sub element in neighbor report*/
+-#else
+-	os_alloc_mem(NULL, (UCHAR **)&Buf, sizeof(*Event) + BTMReqLen);
+-#endif
+-
+-	if (!Buf) {
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_ERROR, ("%s Not available memory\n", __func__));
+-		goto error1;
+-	}
+-
+-#ifdef DOT11K_RRM_SUPPORT
+-	NdisZeroMemory(Buf, sizeof(*Event) + BTMReqLen + sizeof(RRM_NEIGHBOR_REP_INFO) + 3);
+-	/* Size 3 is for the preference sub element in neighbor report*/
+-#else
+-	NdisZeroMemory(Buf, sizeof(*Event) + BTMReqLen);
+-#endif
+-
+@@ -1969 +1977 @@
+-	NdisMoveMemory(Event->u.BTM_REQ_DATA.BTMReq, BTMReq, BTMReqLen);
++	memcpy(Buf + offsetof(BTM_EVENT_DATA, u.BTM_REQ_DATA.BTMReq), BTMReq, BTMReqLen);
+@@ -2001,7 +2008,0 @@
+-	os_free_mem(NULL, Buf);
+-
+-	return;
+-
+-error1:
+-	if (!IsFound)
+-		os_free_mem(NULL, BTMPeerEntry);
+@@ -2020 +2021,3 @@
++	BndStrg_InsertNeighborRepIE(pAd, table);
++	table->Channel = pAd->CommonCfg.Channel;
+ 	msg.Action = BNDSTRG_NEIGHBOR_REPORT;

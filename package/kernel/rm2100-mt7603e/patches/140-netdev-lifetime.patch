@@ -1,0 +1,136 @@
+--- a/mt7603_wifi/os/linux/rt_main_dev.c
++++ b/mt7603_wifi/os/linux/rt_main_dev.c
+@@ -166,2 +166,4 @@ int MainVirtualIF_open(
+-	if (pAd == NULL)
+-		return 0;
++	if (!pAd) {
++		RT_MOD_DEC_USE_COUNT();
++		return -ENODEV;
++	}
+@@ -181,2 +183,4 @@
+-	if (VIRTUAL_IF_UP(pAd) != 0)
+-		return -1;
++	if (VIRTUAL_IF_UP(pAd) != 0) {
++		RT_MOD_DEC_USE_COUNT();
++		return -EIO;
++	}
+--- a/mt7603_wifi/ap/ap_apcli_inf.c
++++ b/mt7603_wifi/ap/ap_apcli_inf.c
+@@ -114,2 +114,4 @@
+-	if (VIRTUAL_IF_UP(pAd) != 0)
+-		return -1;
++	if (!pAd || VIRTUAL_IF_UP(pAd) != 0) {
++		RT_MOD_DEC_USE_COUNT();
++		return -EIO;
++	}
+--- a/mt7603_wifi/ap/ap_mbss_inf.c
++++ b/mt7603_wifi/ap/ap_mbss_inf.c
+@@ -140 +140,5 @@
+-	pAd = RTMP_OS_NETDEV_GET_PRIV(pDev);
++	pAd = RTMP_OS_NETDEV_GET_PRIV(pDev);
++	if (!pAd) {
++		RT_MOD_DEC_USE_COUNT();
++		return -ENODEV;
++	}
+@@ -144,2 +148,4 @@
+-	if (VIRTUAL_IF_UP(pAd) != 0)
+-		return -1;
++	if (VIRTUAL_IF_UP(pAd) != 0) {
++		RT_MOD_DEC_USE_COUNT();
++		return -EIO;
++	}
+--- a/mt7603_wifi/ap/ap_mbss.c
++++ b/mt7603_wifi/ap/ap_mbss.c
+@@ -127 +127,3 @@
++			pAd->ApCfg.BssidNum = IdBss;
++			wdev->if_dev = NULL;
+ 			RtmpOSNetDevFree(pDevNew);
+@@ -152 +154,7 @@
+-		/*status =*/ RtmpOSNetDevAttach(pAd->OpMode, pDevNew, &netDevHook);
++		if (RtmpOSNetDevAttach(pAd->OpMode, pDevNew, &netDevHook)) {
++			pAd->ApCfg.BssidNum = IdBss;
++			rtmp_wdev_idx_unreg(pAd, wdev);
++			wdev->if_dev = NULL;
++			RtmpOSNetDevFree(pDevNew);
++			break;
++		}
+@@ -195,3 +203,0 @@
+-        if (pMbss) {
+-			wdev_bcn_buf_deinit(pAd, &pMbss->bcn_buf);
+-		}
+@@ -205,4 +210,6 @@
+ 			wdev->if_dev = NULL;
++			wdev_bcn_buf_deinit(pAd, &pMbss->bcn_buf);
+ 		}
+ 	}
++	pAd->FlgMbssInit = FALSE;
+ }
+--- a/mt7603_wifi/ap/ap_apcli.c
++++ b/mt7603_wifi/ap/ap_apcli.c
+@@ -3341 +3341,2 @@
++			wdev->if_dev = NULL;
+ 			RtmpOSNetDevFree(new_dev_p);
+@@ -3452 +3453,6 @@
+-		RtmpOSNetDevAttach(pAd->OpMode, new_dev_p, pNetDevOps);
++		if (RtmpOSNetDevAttach(pAd->OpMode, new_dev_p, pNetDevOps)) {
++			rtmp_wdev_idx_unreg(pAd, wdev);
++			wdev->if_dev = NULL;
++			RtmpOSNetDevFree(new_dev_p);
++			break;
++		}
+--- a/mt7603_wifi/os/linux/rt_linux.c
++++ b/mt7603_wifi/os/linux/rt_linux.c
+@@ -1630,9 +1630 @@
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,31)
+-	struct net_device_ops *pNetDevOps = (struct net_device_ops *)pNetDev->netdev_ops;
+-#endif
+-
+ 	unregister_netdevice(pNetDev);
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,31)
+-	vfree(pNetDevOps);
+-#endif
+@@ -1762,3 +1754,2 @@
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,31)
+-	struct net_device_ops *pNetDevOps = NULL;
+-#endif
++	/* 将回调表与 net_device 一起释放，覆盖注销后的延迟清理。 */
++	size_t ops_offset = ALIGN(privMemSize, __alignof__(struct net_device_ops));
+@@ -1768 +1759,2 @@
+-	status = RtmpOSNetDevAlloc(&pNetDev, privMemSize);
++	status = RtmpOSNetDevAlloc(&pNetDev,
++				   ops_offset + sizeof(struct net_device_ops));
+@@ -1773,12 +1765 @@
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,31)
+-	status = RtmpOSNetDevOpsAlloc((PVOID) & pNetDevOps);
+-	if (status != NDIS_STATUS_SUCCESS) {
+-		DBGPRINT(RT_DEBUG_TRACE, ("Allocate net device ops fail!\n"));
+-		RtmpOSNetDevFree(pNetDev);
+-
+-		return NULL;
+-	} else {
+-		DBGPRINT(RT_DEBUG_TRACE, ("Allocate net device ops success!\n"));
+-		pNetDev->netdev_ops = pNetDevOps;
+-	}
+-#endif
++	pNetDev->netdev_ops = netdev_priv(pNetDev) + ops_offset;
+--- a/mt7603_wifi/os/linux/pci_main_dev.c
++++ b/mt7603_wifi/os/linux/pci_main_dev.c
+@@ -367 +367,2 @@
++	pci_set_drvdata(pdev, NULL);
+ 	RtmpOSNetDevFree(net_dev);
+@@ -377 +378,2 @@
++	pci_clear_master(pdev);
+ 	pci_release_regions(pdev);
+@@ -407 +409,2 @@
+-		RtmpPhyNetDevExit(pAd, net_dev);
++		RtmpPhyNetDevExit(pAd, net_dev);
++		pci_clear_master(pci_dev);
+@@ -421 +424,2 @@
+-		RtmpOSNetDevDetach(net_dev);
++		unregister_netdev(net_dev);
++		pci_clear_master(pci_dev);
+@@ -430,2 +434,2 @@
++	pci_set_drvdata(pci_dev, NULL);
+ 	RtmpOSNetDevFree(net_dev);
+-	pci_clear_master(pci_dev);

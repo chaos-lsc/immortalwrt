@@ -1,0 +1,323 @@
+--- a/mt_wifi/embedded/include/mlme.h
++++ b/mt_wifi/embedded/include/mlme.h
+@@ -1089 +1089,3 @@
++/* One vendor information element has a one-byte length field. */
++#define OWE_TRANS_IE_SIZE 256
+ typedef struct _BSS_ENTRY {
+@@ -1214 +1216 @@
+-	UCHAR owe_trans_ie[MAX_VIE_LEN];
++	UCHAR owe_trans_ie[OWE_TRANS_IE_SIZE];
+@@ -1227 +1229,30 @@
++#if defined(APCLI_AUTO_CONNECT_SUPPORT) || defined(APCLI_OWE_SUPPORT)
++/* Scan entries can move or disappear before the next connection attempt. */
++struct apcli_candidate {
++	UINT32 AKMMap;
++	UINT32 PairwiseCipher;
++	UCHAR Bssid[MAC_ADDR_LEN];
++	UCHAR SsidLen;
++	CHAR Ssid[MAX_LEN_OF_SSID + 1];
++	UCHAR Channel;
++	CHAR Rssi;
++	ADD_HT_INFO_IE AddHtInfo;
++	UCHAR AddHtInfoLen;
++#ifdef DOT11_VHT_AC
++	UCHAR vht_cap_len;
++	UCHAR vht_op_len;
++	VHT_OP_IE vht_op_ie;
++#endif
++#ifdef APCLI_OWE_SUPPORT
++	USHORT owe_trans_ie_len;
++	UCHAR owe_trans_ie[OWE_TRANS_IE_SIZE];
++#endif
++};
++
++struct apcli_candidate_table {
++	UINT BssNr;
++	struct apcli_candidate BssEntry[MAX_LEN_OF_BSS_TABLE];
++};
++#endif
++
+ #ifdef NEIGHBORING_AP_STAT
+@@ -1431,7 +1462,4 @@
+-	BSS_TABLE SsidBssTab; /* AP list for the same SSID */
+-#ifdef APCLI_OWE_SUPPORT
+-	BSS_TABLE owe_bss_tab; /* AP list for the same SSID */
++#ifdef APCLI_AUTO_CONNECT_SUPPORT
++	struct apcli_candidate_table SsidBssTab;
+ #endif
+-	BSS_TABLE RoamTab; /* AP list eligible for roaming */
+ 	ULONG BssIdx;
+-	ULONG RoamIdx;
+--- a/mt_wifi/embedded/include/ap_apcli.h
++++ b/mt_wifi/embedded/include/ap_apcli.h
+@@ -213 +213,27 @@
++#if defined(APCLI_AUTO_CONNECT_SUPPORT) || defined(APCLI_OWE_SUPPORT)
++static inline void apcli_save_candidate(struct apcli_candidate *dst,
++					const BSS_ENTRY *src)
++{
++	dst->AKMMap = src->AKMMap;
++	dst->PairwiseCipher = src->PairwiseCipher;
++	COPY_MAC_ADDR(dst->Bssid, src->Bssid);
++	dst->SsidLen = min_t(UCHAR, src->SsidLen, MAX_LEN_OF_SSID);
++	memcpy(dst->Ssid, src->Ssid, dst->SsidLen);
++	dst->Ssid[dst->SsidLen] = 0;
++	dst->Channel = src->Channel;
++	dst->Rssi = src->Rssi;
++	dst->AddHtInfo = src->AddHtInfo;
++	dst->AddHtInfoLen = src->AddHtInfoLen;
++#ifdef DOT11_VHT_AC
++	dst->vht_cap_len = src->vht_cap_len;
++	dst->vht_op_len = src->vht_op_len;
++	dst->vht_op_ie = src->vht_op_ie;
++#endif
++#ifdef APCLI_OWE_SUPPORT
++	dst->owe_trans_ie_len = src->owe_trans_ie_len;
++	memcpy(dst->owe_trans_ie, src->owe_trans_ie, sizeof(dst->owe_trans_ie));
++#endif
++}
++#endif
++
+ #ifdef APCLI_AUTO_CONNECT_SUPPORT
+--- a/mt_wifi/embedded/mgmt/bss_ops.c
++++ b/mt_wifi/embedded/mgmt/bss_ops.c
+@@ -914 +914 @@
+-	NdisZeroMemory(pBss->owe_trans_ie, MAX_VIE_LEN);
++	NdisZeroMemory(pBss->owe_trans_ie, sizeof(pBss->owe_trans_ie));
+@@ -1020 +1020,2 @@
+-		while ((Length + 2 + (USHORT)pEid->Len) <= LengthVIE) {
++		while (Length + 2 <= LengthVIE &&
++		       Length + 2 + pEid->Len <= LengthVIE) {
+@@ -1024,2 +1025,4 @@
+ 			case IE_WPA:
++				if (pEid->Len < 4)
++					break;
+ 				if (NdisEqualMemory(pEid->Octet, WPS_OUI, 4)) {
+@@ -1045,3 +1048,14 @@
++					/* OUI/type, BSSID, SSID length, SSID, optional class/channel. */
++					UINT header = 4 + MAC_ADDR_LEN + 1;
++					UINT required;
++
++					if (pEid->Len < header)
++						break;
++					required = header + pEid->Octet[header - 1];
++					if (required > header + MAX_LEN_OF_SSID ||
++					    pEid->Len < required || pEid->Len == required + 1)
++						break;
++
+ 					NdisZeroMemory(pBss->owe_trans_ie,
+-						       MAX_VIE_LEN);
++						       sizeof(pBss->owe_trans_ie));
+ 					NdisMoveMemory(pBss->owe_trans_ie,
+--- a/mt_wifi/embedded/ap/apcli_ctrl.c
++++ b/mt_wifi/embedded/ap/apcli_ctrl.c
+@@ -691,5 +690,0 @@
+-#ifdef APCLI_OWE_SUPPORT
+-	if (IS_AKM_OWE(wdev->SecConfig.AKMMap))
+-		BssTableInit(&pApCliEntry->MlmeAux.owe_bss_tab);
+-#endif
+-
+--- a/mt_wifi/embedded/ap/ap_apcli.c
++++ b/mt_wifi/embedded/ap/ap_apcli.c
+@@ -5409,2 +5409,3 @@
+-BOOLEAN ApCliAutoConnectBWAdjust(IN RTMP_ADAPTER *pAd, IN struct wifi_dev *wdev,
+-				 IN BSS_ENTRY *bss_entry)
++static BOOLEAN apcli_adjust_candidate_bw(RTMP_ADAPTER *pAd,
++					 struct wifi_dev *wdev,
++					 struct apcli_candidate *bss_entry)
+@@ -5787,2 +5788,26 @@
++
++BOOLEAN ApCliAutoConnectBWAdjust(RTMP_ADAPTER *pAd, struct wifi_dev *wdev,
++				 BSS_ENTRY *bss_entry)
++{
++	struct apcli_candidate candidate;
++
++	if (!bss_entry)
++		return FALSE;
++	apcli_save_candidate(&candidate, bss_entry);
++	return apcli_adjust_candidate_bw(pAd, wdev, &candidate);
++}
+ #endif /* APCLI_AUTO_BW_TMP */
+ 
++static void apcli_sort_candidates(struct apcli_candidate_table *tab)
++{
++	UINT i, j;
++
++	/* Match BssTableSortByRssi(tab, TRUE), including equal-signal retries. */
++	for (i = 0; i < tab->BssNr; i++) {
++		for (j = i + 1; j < tab->BssNr; j++) {
++			if (tab->BssEntry[j].Rssi < tab->BssEntry[i].Rssi)
++				swap(tab->BssEntry[i], tab->BssEntry[j]);
++		}
++	}
++}
++
+@@ -5808,3 +5833,5 @@
+-	UCHAR ifIdx, CfgSsidLen, entryIdx;
++	UCHAR ifIdx, CfgSsidLen;
++	UINT entryIdx;
+ 	RTMP_STRING *pCfgSsid;
+-	BSS_TABLE *pScanTab, *pSsidBssTab;
++	BSS_TABLE *pScanTab;
++	struct apcli_candidate_table *pSsidBssTab;
+@@ -5819 +5845,0 @@
+-	BSS_TABLE *powe_bss_tab = NULL;
+@@ -5848,31 +5874,2 @@
+-	if (IS_AKM_OWE(wdev->SecConfig.AKMMap)) {
+-		powe_bss_tab = &papcli_entry->MlmeAux.owe_bss_tab;
+-		powe_bss_tab->BssNr = 0;
+-
+-		BssTableInit(powe_bss_tab);
+-
++	if (IS_AKM_OWE(wdev->SecConfig.AKMMap))
+ 		apcli_reset_owe_parameters(pAd, ifIdx);
+-
+-		/*
+-			Find out APs with the OWE transition IE and store in owe_bss_tab*
+-		*/
+-		for (entryIdx = 0; entryIdx < pScanTab->BssNr; entryIdx++) {
+-			BSS_ENTRY *pBssEntry = &pScanTab->BssEntry[entryIdx];
+-
+-			if (pBssEntry->Channel == 0)
+-				continue;
+-
+-			if ((pBssEntry->owe_trans_ie_len > 0) &&
+-			    (powe_bss_tab->BssNr < MAX_LEN_OF_BSS_TABLE)) {
+-				NdisMoveMemory(&powe_bss_tab->BssEntry
+-							[powe_bss_tab->BssNr++],
+-					       pBssEntry, sizeof(BSS_ENTRY));
+-			}
+-		}
+-
+-		if (powe_bss_tab->BssNr < MAX_LEN_OF_BSS_TABLE)
+-			NdisZeroMemory(
+-				&powe_bss_tab->BssEntry[powe_bss_tab->BssNr],
+-				sizeof(BSS_ENTRY));
+-	}
+-
+@@ -5884 +5881,2 @@
+-	for (entryIdx = 0; entryIdx < pScanTab->BssNr; entryIdx++) {
++	for (entryIdx = 0; entryIdx < pScanTab->BssNr &&
++	     entryIdx < MAX_LEN_OF_BSS_TABLE; entryIdx++) {
+@@ -5942,3 +5940,4 @@
+-				NdisMoveMemory(&pSsidBssTab->BssEntry
+-							[pSsidBssTab->BssNr++],
+-					       pBssEntry, sizeof(BSS_ENTRY));
++				apcli_save_candidate(
++					&pSsidBssTab->BssEntry[pSsidBssTab->BssNr],
++					pBssEntry);
++				pSsidBssTab->BssNr++;
+@@ -5949,3 +5947,0 @@
+-	if (pSsidBssTab->BssNr < MAX_LEN_OF_BSS_TABLE)
+-		NdisZeroMemory(&pSsidBssTab->BssEntry[pSsidBssTab->BssNr],
+-			       sizeof(BSS_ENTRY));
+@@ -5956 +5952 @@
+-	BssTableSortByRssi(pSsidBssTab, TRUE);
++	apcli_sort_candidates(pSsidBssTab);
+@@ -5967,2 +5963,2 @@
+-		BSS_ENTRY *pBssEntry =
++		struct apcli_candidate *pBssEntry =
+ 			&pSsidBssTab->BssEntry[pSsidBssTab->BssNr - 1];
+@@ -6156,2 +6152,2 @@
+-			bw_adj = (ApCliAutoConnectBWAdjust(pAd, wdev,
+-							   pBssEntry) ||
++			bw_adj = (apcli_adjust_candidate_bw(pAd, wdev,
++							     pBssEntry) ||
+@@ -6227,3 +6223,3 @@
+-	BSS_TABLE *pSsidBssTab;
++	struct apcli_candidate_table *pSsidBssTab;
+ 	PAPCLI_STRUCT pApCliEntry;
+-	UCHAR lastEntryIdx, ifIdx;
++	UCHAR ifIdx;
+@@ -6257 +6253,2 @@
+-	if (pSsidBssTab->BssNr == 0) {
++	if (!pSsidBssTab->BssNr ||
++	    pSsidBssTab->BssNr > MAX_LEN_OF_BSS_TABLE) {
+@@ -6264,11 +6261,3 @@
+-	/*
+-		delete (zero) the previous connected-failled entry and always
+-		connect to the last entry in talbe until the talbe is empty.
+-	*/
+-	NdisZeroMemory(&pSsidBssTab->BssEntry[--pSsidBssTab->BssNr],
+-		       sizeof(BSS_ENTRY));
+-	lastEntryIdx = pSsidBssTab->BssNr - 1;
+-
+-	if ((pSsidBssTab->BssNr > 0) &&
+-	    (pSsidBssTab->BssNr < MAX_LEN_OF_BSS_TABLE)) {
+-		BSS_ENTRY *pBssEntry =
++	/* Discard the failed entry and retry the next strongest AP. */
++	if (--pSsidBssTab->BssNr) {
++		struct apcli_candidate *pBssEntry =
+@@ -6279 +6268 @@
+-		bw_adj = ApCliAutoConnectBWAdjust(pAd, wdev, pBssEntry);
++		bw_adj = apcli_adjust_candidate_bw(pAd, wdev, pBssEntry);
+--- a/mt_wifi/embedded/ap/apcli_sync.c
++++ b/mt_wifi/embedded/ap/apcli_sync.c
+@@ -1621,2 +1621,4 @@
+-	UCHAR entryIdx = 0;
+-	BSS_TABLE *pscan_tab = NULL, *pssid_bss_tab = NULL;
++	UINT entryIdx;
++	BSS_TABLE *pscan_tab;
++	struct apcli_candidate open_bss;
++	struct apcli_candidate *popen_bss_entry = NULL;
+@@ -1636,31 +1638,16 @@
+-	pssid_bss_tab = &pApCliEntry->MlmeAux.owe_bss_tab;
+-	pssid_bss_tab->BssNr = 0;
+-
+-	/*
+-		Find out APs with OWE transition IE and store them in the owe_bss_tab*
+-	*/
++	/* Keep the first matching OWE entry on this band across channel changes. */
+ 	if (IS_AKM_OWE(pApCliEntry->wdev.SecConfig.AKMMap)) {
+-		for (entryIdx = 0; entryIdx < pscan_tab->BssNr; entryIdx++) {
+-			BSS_ENTRY *pBssEntry = &pscan_tab->BssEntry[entryIdx];
++		for (entryIdx = 0; entryIdx < pscan_tab->BssNr &&
++		     entryIdx < MAX_LEN_OF_BSS_TABLE; entryIdx++) {
++			const BSS_ENTRY *bss = &pscan_tab->BssEntry[entryIdx];
+ 
+-			if (pBssEntry->Channel == 0)
++			if (!bss->Channel || !bss->owe_trans_ie_len ||
++			    (bss->Channel > 14) != (pApCliEntry->MlmeAux.Channel > 14) ||
++			    !MAC_ADDR_EQUAL(bss->Bssid, pApCliEntry->MlmeAux.Bssid))
+ 				continue;
+ 
+-			if ((pBssEntry->owe_trans_ie_len > 0) &&
+-			    (pssid_bss_tab->BssNr < MAX_LEN_OF_BSS_TABLE)) {
+-				MTWF_LOG(
+-					DBG_CAT_CLIENT, CATCLIENT_APCLI,
+-					DBG_LVL_INFO,
+-					("%s:OWE Table %d:Bssid=%02x:%02x:%02x:%02x:%02x:%02x\n",
+-					 __func__, __LINE__,
+-					 PRINT_MAC(pBssEntry->Bssid)));
+-				NdisMoveMemory(
+-					&pssid_bss_tab->BssEntry
+-						 [pssid_bss_tab->BssNr++],
+-					pBssEntry, sizeof(BSS_ENTRY));
+-			}
++			apcli_save_candidate(&open_bss, bss);
++			popen_bss_entry = &open_bss;
++			break;
+ 		}
+ 	}
+-	if (pssid_bss_tab->BssNr < MAX_LEN_OF_BSS_TABLE)
+-		NdisZeroMemory(&pssid_bss_tab->BssEntry[pssid_bss_tab->BssNr],
+-			       sizeof(BSS_ENTRY));
+@@ -1697,16 +1684,4 @@
+-		if (IS_AKM_OWE(papcli_wdev->SecConfig.AKMMap) &&
+-		    (IS_AKM_OPEN(pApCliEntry->MlmeAux.AKMMap) &&
+-		     IS_CIPHER_NONE(pApCliEntry->MlmeAux.PairwiseCipher))) {
+-			ULONG bssidx = 0;
+-			BSS_ENTRY *popen_bss_entry = NULL;
+-
+-			/*Find BSS entry for Open bss from owe_bss_tab*/
+-			bssidx = BssTableSearch(pssid_bss_tab,
+-						pApCliEntry->MlmeAux.Bssid,
+-						pApCliEntry->MlmeAux.Channel);
+-
+-			if (bssidx != BSS_NOT_FOUND) {
+-				/*If Trans IE found then extract BSSID ,SSID ,Band and Channel*/
+-				popen_bss_entry =
+-					&pssid_bss_tab->BssEntry[bssidx];
++		if (IS_AKM_OWE(papcli_wdev->SecConfig.AKMMap)) {
++			if (IS_AKM_OPEN(pApCliEntry->MlmeAux.AKMMap) &&
++			    IS_CIPHER_NONE(pApCliEntry->MlmeAux.PairwiseCipher)) {
+ 				if (popen_bss_entry &&

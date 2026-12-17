@@ -1,0 +1,132 @@
+--- a/mt7603_wifi/include/os/rt_linux.h
++++ b/mt7603_wifi/include/os/rt_linux.h
+@@ -188,3 +188 @@
+-#ifdef CONFIG_APSTA_MIXED_SUPPORT
+ extern	const struct iw_handler_def rt28xx_ap_iw_handler_def;
+-#endif /* CONFIG_APSTA_MIXED_SUPPORT */
+@@ -339 +337,0 @@
+-	mm_segment_t	fs;
+@@ -893 +890 @@
+-	pci_alloc_consistent(_pci_dev, _size, _ptr)
++	dma_alloc_coherent(&((struct pci_dev *)(_pci_dev))->dev, _size, _ptr, GFP_ATOMIC)
+@@ -896 +893 @@
+-	pci_free_consistent(_pci_dev, _size, _virtual_addr, _physical_addr)
++	dma_free_coherent(&((struct pci_dev *)(_pci_dev))->dev, _size, _virtual_addr, _physical_addr)
+--- a/mt7603_wifi/include/rtmp_timer.h
++++ b/mt7603_wifi/include/rtmp_timer.h
+@@ -105 +105 @@
+-		PRALINK_TIMER_STRUCT	_pTimer = from_timer(_pTimer,_timer,_timer);				\
++		PRALINK_TIMER_STRUCT	_pTimer = timer_container_of(_pTimer, _timer, TimerObj);	\
+--- a/mt7603_wifi/os/linux/rt_linux.c
++++ b/mt7603_wifi/os/linux/rt_linux.c
+@@ -195 +195 @@
+-		*pCancelled = del_timer_sync(pTimer);
++		*pCancelled = timer_delete_sync(pTimer);
+@@ -917,4 +917 @@
+-		pOSFSInfo->fs = get_fs();
+-		set_fs(KERNEL_DS);
+ 	} else {
+-		set_fs(pOSFSInfo->fs);
+@@ -1441 +1438 @@
+-	NdisMoveMemory(net_dev->dev_addr, pMacAddr, 6);
++	eth_hw_addr_set(net_dev, pMacAddr);
+@@ -1726,12 +1723,3 @@
+-#ifdef CONFIG_APSTA_MIXED_SUPPORT
+-#if WIRELESS_EXT >= 12
+-		if (OpMode == OPMODE_AP) {
+-/*			pNetDev->wireless_handlers = &rt28xx_ap_iw_handler_def; */
+-			pNetDev->wireless_handlers = pDevOpHook->iw_handler;
+-		}
+-#endif /*WIRELESS_EXT >= 12 */
+-#endif /* CONFIG_APSTA_MIXED_SUPPORT */
+-
+-		/* copy the net device mac address to the net_device structure. */
+-		NdisMoveMemory(pNetDev->dev_addr, &pDevOpHook->devAddr[0],
+-			       MAC_ADDR_LEN);
++		if (OpMode == OPMODE_AP)
++			pNetDev->wireless_handlers = &rt28xx_ap_iw_handler_def;
++		eth_hw_addr_set(pNetDev, pDevOpHook->devAddr);
+@@ -1931 +1919,0 @@
+-	mm_segment_t orig_fs;
+@@ -1939,2 +1926,0 @@
+-	orig_fs = get_fs();
+-	set_fs(KERNEL_DS);
+@@ -1968 +1953,0 @@
+-	set_fs(orig_fs);
+@@ -1981 +1965,0 @@
+-	mm_segment_t orig_fs;
+@@ -1990,2 +1973,0 @@
+-	orig_fs = get_fs();
+-	set_fs(KERNEL_DS);
+@@ -2020 +2001,0 @@
+-	set_fs(orig_fs);
+@@ -2032 +2012,0 @@
+-	mm_segment_t orig_fs;
+@@ -2034,2 +2013,0 @@
+-	orig_fs = get_fs();
+-	set_fs(KERNEL_DS);
+@@ -2051 +2028,0 @@
+-	set_fs(orig_fs);
+--- a/mt7603_wifi/os/linux/rt_rbus_pci_util.c
++++ b/mt7603_wifi/os/linux/rt_rbus_pci_util.c
+@@ -37 +37 @@
+-	*VirtualAddress = (PVOID)pci_alloc_consistent(pPciDev,sizeof(char)*Length, &DmaAddr);
++	*VirtualAddress = PCI_ALLOC_CONSISTENT(pPciDev, Length, &DmaAddr);
+@@ -51 +51 @@
+-	pci_free_consistent(pPciDev, Length, VirtualAddress, DmaAddr);
++	PCI_FREE_CONSISTENT(pPciDev, Length, VirtualAddress, DmaAddr);
+@@ -66 +66 @@
+-	*VirtualAddress = (PVOID)pci_alloc_consistent(pPciDev,sizeof(char)*Length, &DmaAddr);
++	*VirtualAddress = PCI_ALLOC_CONSISTENT(pPciDev, Length, &DmaAddr);
+@@ -79 +79 @@
+-	pci_free_consistent(pPciDev, Length, VirtualAddress, DmaAddr);
++	PCI_FREE_CONSISTENT(pPciDev, Length, VirtualAddress, DmaAddr);
+@@ -121,4 +121,6 @@
+-		//if (DMA_MAPPING_ERROR(pPciDev, *phy_addr))
+-		//{
+-		//	DBGPRINT(RT_DEBUG_ERROR, ("%s: dma mapping error\n", __FUNCTION__));
+-		//}
++		if (dma_mapping_error(&((struct pci_dev *)pPciDev)->dev, *phy_addr)) {
++			dev_kfree_skb_any(pkt);
++			*VirtualAddress = NULL;
++			*phy_addr = 0;
++			return NULL;
++		}
+@@ -142 +144 @@
+-		direction = PCI_DMA_TODEVICE;
++		direction = DMA_TO_DEVICE;
+@@ -145 +147 @@
+-		direction = PCI_DMA_FROMDEVICE;
++		direction = DMA_FROM_DEVICE;
+@@ -167 +169 @@
+-		return (ra_dma_addr_t)pci_map_single(pPciDev, ptr, size, direction);
++		return dma_map_single(&((struct pci_dev *)pPciDev)->dev, ptr, size, direction);
+@@ -178 +180 @@
+-		direction = PCI_DMA_TODEVICE;
++		direction = DMA_TO_DEVICE;
+@@ -181 +183 @@
+-		direction = PCI_DMA_FROMDEVICE;
++		direction = DMA_FROM_DEVICE;
+@@ -184 +186 @@
+-		pci_unmap_single(pPciDev, DmaAddr, size, direction);
++		dma_unmap_single(&((struct pci_dev *)pPciDev)->dev, DmaAddr, size, direction);
+--- a/mt7603_wifi/os/linux/pci_main_dev.c
++++ b/mt7603_wifi/os/linux/pci_main_dev.c
+@@ -261,0 +262,3 @@
++	rv = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
++	if (rv)
++		goto err_out;
+@@ -327,0 +331 @@
++	SET_NETDEV_DEV(net_dev, &pdev->dev);
+@@ -371 +374,0 @@
+-	release_mem_region(pci_resource_start(pdev, 0), pci_resource_len(pdev, 0)); 
+@@ -414 +416,0 @@
+-		release_mem_region(pci_resource_start(pci_dev, 0), pci_resource_len(pci_dev, 0));
+@@ -425 +427,0 @@
+-		release_mem_region(pci_resource_start(pci_dev, 0), pci_resource_len(pci_dev, 0));
+@@ -429,2 +430,5 @@
+ 	RtmpOSNetDevFree(net_dev);
++	pci_clear_master(pci_dev);
++	pci_release_regions(pci_dev);
++	pci_disable_device(pci_dev);
+ }

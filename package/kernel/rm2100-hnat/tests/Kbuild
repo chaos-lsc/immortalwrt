@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := flow_test.o
+# 使用目标内核和 SDK 的数据结构，按用户空间 ABI 链接测试程序。
+ccflags-y += -I$(RM2100_DIR) -I$(RM2100_INCDIR) -mabicalls -fPIC

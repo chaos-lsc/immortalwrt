@@ -1,0 +1,103 @@
+--- a/mt7603_wifi/include/band_steering.h
++++ b/mt7603_wifi/include/band_steering.h
+@@ -72 +72 @@
+-void BndStrg_send_BTM_req(IN PRTMP_ADAPTER pAd, IN RTMP_STRING *PeerMACAddr, IN RTMP_STRING *BTMReq, IN UINT32 BTMReqLen, PBND_STRG_CLI_TABLE table);
++int BndStrg_send_BTM_req(IN PRTMP_ADAPTER pAd, IN RTMP_STRING *PeerMACAddr, IN RTMP_STRING *BTMReq, IN UINT32 BTMReqLen, PBND_STRG_CLI_TABLE table);
+--- a/mt7603_wifi/ap/ap_band_steering.c
++++ b/mt7603_wifi/ap/ap_band_steering.c
+@@ -1815 +1815,6 @@
++			BUILD_BUG_ON(sizeof(struct btm_req_data) != 14);
++			BUILD_BUG_ON(sizeof(RRM_NEIGHBOR_REP_INFO) != 13);
++			if (!table->bEnabled || apidx >= pAd->ApCfg.BssidNum ||
++			    !pAd->ApCfg.MBSSID[apidx].WNMCtrl.WNMBTMEnable)
++				return -ENETDOWN;
+-			if (cmd_data->command_len >
++			if (cmd_data->command_len >
+@@ -1822 +1827,0 @@
+-#define DISASSOC_IMMINENT (0x01 << 2)
+@@ -1829,6 +1833,5 @@
+ 				request_mode = (unsigned char *)req_data->btm_req;
+-				if ((*request_mode) & DISASSOC_IMMINENT) {
+-					/* imminent dis-assoc BTM Req, delete entry from driver table */
+-					BndStrg_DeleteEntry(table, req_data->peer_mac_addr, 0xFF);
+-				}
++				if (request_mode[0] != BTM_CANDIDATE_OFFSET ||
++				    request_mode[1] || request_mode[2] || !request_mode[3])
++					return -EINVAL;
+ 				pEntry = MacTableLookup(pAd, req_data->peer_mac_addr);
+@@ -1839,6 +1842,4 @@
+-				BndStrg_send_BTM_req(pAd, req_data->peer_mac_addr,
++				return BndStrg_send_BTM_req(pAd, req_data->peer_mac_addr,
+ 					req_data->btm_req, req_data->btm_req_len, table);
+-			} else{
+-				hex_dump("BNDSTRG_WNM_BTM", (unsigned char *)cmd_data, cmd_data->command_len);
+-				BND_STRG_MTWF_LOG(DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_ERROR, ("%s: Unknow wnm cmd id %d\n", __func__, cmd_data->command_id));
+ 			}
++			return -EOPNOTSUPP;
+@@ -1909 +1910 @@
+-void BndStrg_send_BTM_req(
++int BndStrg_send_BTM_req(
+@@ -1928,9 +1929,18 @@
+-	BOOLEAN IsFound = FALSE;
++	BOOLEAN IsFound = FALSE;
++	static atomic_t next_token = ATOMIC_INIT(0);
++	UCHAR token;
+ 
+ 	if (BTMReqLen != 4)
+-		return;
++		return -EINVAL;
+ 
+ 	RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
++	if (Ret)
++		return Ret;
++
+ 	DlListForEach(BTMPeerEntry, &pWNMCtrl->BTMPeerList, BTM_PEER_ENTRY, List)
+ 	{
+-		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, PeerMACAddr)) {
++		if (MAC_ADDR_EQUAL(BTMPeerEntry->PeerMACAddr, PeerMACAddr)) {
++			if (BTMPeerEntry->CurrentState != WAIT_BTM_REQ) {
++				RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++				return -EBUSY;
++			}
+@@ -1941 +1951,0 @@
+-	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+@@ -1948 +1957,2 @@
+-			goto error0;
++			RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++			return -ENOMEM;
+@@ -1956 +1966 @@
+-		BTMPeerEntry->DialogToken = 1;
++		BTMPeerEntry->DialogToken = (u32)atomic_fetch_inc(&next_token) % U8_MAX + 1;
+@@ -1961,4 +1971,3 @@
+-		RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
+ 		DlListAddTail(&pWNMCtrl->BTMPeerList, &BTMPeerEntry->List);
+-		RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
+ 	}
++	token = BTMPeerEntry->DialogToken;
+@@ -1977 +1986 @@
+-	Event->u.BTM_REQ_DATA.DialogToken = BTMPeerEntry->DialogToken;
++	Event->u.BTM_REQ_DATA.DialogToken = token;
+@@ -1987 +1996,0 @@
+-	hex_dump("BndStrg_send_BTM_req NeighborReport", (unsigned char *)BTMReq, sizeof(RRM_NEIGHBOR_REP_INFO));
+@@ -2010,7 +2018,14 @@
+-	hex_dump("BndStrg_send_BTM_req Enque", (unsigned char *)Buf, Len);
+-	hex_dump("BndStrg_send_BTM_req Event length", (unsigned char *)Event->u.BTM_REQ_DATA.BTMReq,
+-		Event->u.BTM_REQ_DATA.BTMReqLen);
+-	MlmeEnqueue(pAd, BTM_STATE_MACHINE, BTM_REQ, Len, Buf, 0);
+-
+-error0:
+-	return;
++	if (!MlmeEnqueue(pAd, BTM_STATE_MACHINE, BTM_REQ, Len, Buf, 0)) {
++		BOOLEAN cancelled;
++
++		if (!IsFound)
++			DlListDel(&BTMPeerEntry->List);
++		RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++		if (!IsFound) {
++			RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMRspTimer, &cancelled);
++			os_free_mem(NULL, BTMPeerEntry);
++		}
++		return -ENOBUFS;
++	}
++	RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++	return 0;

@@ -1,0 +1,7 @@
+. /lib/functions.sh
+[ "$(board_name)" = "xiaomi,redmi-router-ac2100" ] || exit 0
+
+umask 077
+touch /etc/config/wireless || exit 1
+chmod 600 /etc/config/wireless || exit 1
+ucode /usr/share/rm2100/defaults.uc /etc/config

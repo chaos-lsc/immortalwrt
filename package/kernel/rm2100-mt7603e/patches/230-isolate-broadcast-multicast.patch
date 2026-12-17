@@ -1,0 +1,9 @@
+--- a/mt7603_wifi/ap/ap_data.c
++++ b/mt7603_wifi/ap/ap_data.c
+@@ -3937,5 +3937,2 @@
+-		if ((pMbss->StaCount > 1)
+-		) {
+-			/* forward the M/Bcast packet back to air if connected STA > 1 */
++		if (pMbss->StaCount > 1 && !pMbss->IsolateInterStaTraffic)
+ 			to_air = TRUE;
+-		}

@@ -1,0 +1,38 @@
+--- a/mt7603_wifi/ap/ap.c
++++ b/mt7603_wifi/ap/ap.c
+@@ -993,2 +993 @@
+-			NdisMoveMemory(RTMP_OS_NETDEV_GET_PHYADDR(wdev->if_dev),
+-								wdev->if_addr, MAC_ADDR_LEN);
++			eth_hw_addr_set(wdev->if_dev, wdev->if_addr);
+--- a/mt7603_wifi/ap/ap_apcli.c
++++ b/mt7603_wifi/ap/ap_apcli.c
+@@ -476,10 +476,11 @@
+-/* old kernerl older than 2.6.21 didn't have for_each_netdev()*/
+-#ifndef for_each_netdev
+-					for(pNetDev=dev_base; pNetDev!=NULL; pNetDev=pNetDev->next)
+-#else
+-					for_each_netdev(net, pNetDev)
+-#endif
++					rcu_read_lock();
++					for_each_netdev_rcu(net, pNetDev)
+ 					{
+-						if (pNetDev->priv_flags == IFF_EBRIDGE)
++						UCHAR addr[ETH_ALEN] __aligned(2);
++
++						if (pNetDev->addr_len != ETH_ALEN)
++							continue;
++						ether_addr_copy(addr, pNetDev->dev_addr);
++						if (netif_is_bridge_master(pNetDev))
+ 						{
+-							COPY_MAC_ADDR(pAd->ApCfg.BridgeAddress, pNetDev->dev_addr);
++							COPY_MAC_ADDR(pAd->ApCfg.BridgeAddress, addr);
+@@ -490,6 +491,7 @@
+-						pSkipEntry = RepeaterInvaildMacLookup(pAd, pNetDev->dev_addr);
++						pSkipEntry = RepeaterInvaildMacLookup(pAd, addr);
+ 
+ 						if (pSkipEntry == NULL)
+-						RTMPRepeaterInsertInvaildMacEntry(pAd, pNetDev->dev_addr);
++							RTMPRepeaterInsertInvaildMacEntry(pAd, addr);
+ 					}
++					rcu_read_unlock();
+ #endif

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := mtkhnat.o
+mtkhnat-y := hnat.o hnat_nf_hook.o hnat_stag.o rm2100.o flow.o
+ccflags-y += -I$(RM2100_INCDIR)

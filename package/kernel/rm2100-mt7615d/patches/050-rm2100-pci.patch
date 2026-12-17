@@ -1,0 +1,137 @@
+--- a/mt_wifi/os/linux/pci_main_dev.c
++++ b/mt_wifi/os/linux/pci_main_dev.c
+@@ -35 +35,2 @@
+-#include <linux/pci.h>
++#include <linux/of.h>
++#include <linux/pci.h>
+@@ -64,3 +65,0 @@
+-	{ PCI_DEVICE(MTK_PCI_VENDOR_ID, NIC7616_PCIe_DEVICE_ID) },
+-	{ PCI_DEVICE(MTK_PCI_VENDOR_ID, NIC761A_PCIe_DEVICE_ID) },
+-	{ PCI_DEVICE(MTK_PCI_VENDOR_ID, NIC7611_PCIe_DEVICE_ID) },
+@@ -243 +241,3 @@
+-	rv = pci_enable_device(pdev);
++	if (!of_machine_is_compatible("xiaomi,redmi-router-ac2100"))
++		return -ENODEV;
++	rv = pci_enable_device(pdev);
+@@ -343 +343,2 @@
+-	pci_set_drvdata(pdev, net_dev);
++	SET_NETDEV_DEV(net_dev, &pdev->dev);
++	pci_set_drvdata(pdev, net_dev);
+@@ -392,2 +393,3 @@
+ err_out_free_netdev:
++	pci_set_drvdata(pdev, NULL);
+ 	RtmpOSNetDevFree(net_dev);
+@@ -415,3 +417,2 @@
+ 	iounmap((void *)(csr_addr));
+-	pci_release_regions(pdev);
+ err_out_free_res:
+@@ -482,2 +483,4 @@
+ 		/* Free the root net_device */
++		pci_set_drvdata(pci_dev, NULL);
++		pci_disable_device(pci_dev);
+ 		RtmpOSNetDevFree(net_dev);
+@@ -520 +523 @@
+-	name: RTMP_DRV_NAME,
++	.name = "mt7615d",
+--- a/mt_wifi/os/linux/rt_main_dev.c
++++ b/mt_wifi/os/linux/rt_main_dev.c
+@@ -64 +64,3 @@
+-MODULE_LICENSE("GPL");
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("MediaTek MT7615D for Xiaomi Redmi Router AC2100");
++MODULE_VERSION(AP_DRIVER_VERSION);
+@@ -308,6 +310,2 @@
+-	if (load_dev_l1profile(pAd) == NDIS_STATUS_SUCCESS)
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_OFF,
+-			 ("load l1profile succeed!\n"));
+-	else
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_OFF,
+-			 ("load l1profile failed!\n"));
++	if (load_dev_l1profile(pAd) != NDIS_STATUS_SUCCESS)
++		return -EINVAL;
+@@ -326 +324,3 @@
+-	RtmpOSIRQRequest(net_dev);
++	retval = RtmpOSIRQRequest(net_dev);
++	if (retval)
++		return retval;
+--- a/mt_wifi/embedded/common/rtmp_init_inf.c
++++ b/mt_wifi/embedded/common/rtmp_init_inf.c
+@@ -949,6 +949,2 @@
+-	if (load_dev_l1profile(pAd) == NDIS_STATUS_SUCCESS)
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_INFO,
+-			 ("load l1profile succeed!\n"));
+-	else
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_WARN,
+-			 ("load l1profile failed!\n"));
++	if (load_dev_l1profile(pAd) != NDIS_STATUS_SUCCESS)
++		return NULL;
+--- a/mt_wifi/chips/mt7615.c
++++ b/mt_wifi/chips/mt7615.c
+@@ -1375 +1375 @@
+-#ifdef CONFIG_RALINK_MT7621
++#ifdef CONFIG_SOC_MT7621
+@@ -1409 +1409 @@
+-#ifdef CONFIG_RALINK_MT7621
++#ifdef CONFIG_SOC_MT7621
+@@ -1708 +1708 @@
+-#ifdef CONFIG_RALINK_MT7621
++#ifdef CONFIG_SOC_MT7621
+@@ -2671 +2671 @@
+-#ifdef CONFIG_RALINK_MT7621
++#ifdef CONFIG_SOC_MT7621
+@@ -3304 +3304 @@
+-#ifdef CONFIG_RALINK_MT7621
++#ifdef CONFIG_SOC_MT7621
+--- a/mt_wifi/os/linux/rt_profile.c
++++ b/mt_wifi/os/linux/rt_profile.c
+@@ -27 +27,0 @@
+-#include "l1profile.h"
+@@ -666 +665 @@
+-	INT retval = NDIS_STATUS_SUCCESS;
++	INT retval = NDIS_STATUS_FAILURE;
+@@ -681,6 +680 @@
+-		MTWF_LOG(DBG_CAT_CFG, DBG_SUBCAT_ALL, DBG_LVL_WARN,
+-			 ("Open file \"%s\" failed, try embedded default!\n",
+-			  L1_PROFILE_PATH));
+-
+-		retval = strlen(l1profile_default);
+-		strncpy(buffer, l1profile_default, buf_size - 1);
++		goto err_out2;
+@@ -692,3 +686,2 @@
+-		/* TODO: need to roll back when convert into OSABL code */
+-		if (srcf.fsize != 0 && buf_size < (srcf.fsize + 1))
+-			buf_size = srcf.fsize + 1;
++		if (!srcf.fsize || srcf.fsize >= buf_size)
++			goto err_out1;
+@@ -704 +697 @@
+-	if (retval) {
++	if (retval > 0 && retval == srcf.fsize) {
+@@ -712 +705 @@
+-		/* Do not fetch INDEX%d each time loading l1profile */
++		retval = NDIS_STATUS_FAILURE;
+@@ -826,9 +819,8 @@
+-				// TODO: need to roll back when convert into OSABL code
+-				if (srcf.fsize != 0 &&
+-				    buf_size < (srcf.fsize + 1)) {
+-					buf_size = srcf.fsize + 1;
++				if (!srcf.fsize || srcf.fsize >= buf_size) {
++					os_file_close(srcf);
++					os_free_mem(buffer);
++					return NDIS_STATUS_FAILURE;
+ 				}
+ #endif /* OS_ABL_SUPPORT */
+-				retval = os_file_read(srcf, buffer,
+-						      buf_size - 1);
+-				if (retval > 0) {
++				retval = os_file_read(srcf, buffer, buf_size - 1);
++				if (retval > 0 && retval == srcf.fsize) {
+@@ -837,6 +829,8 @@
+-				} else
++				} else {
+ 					MTWF_LOG(
+ 						DBG_CAT_CFG, DBG_SUBCAT_ALL,
+ 						DBG_LVL_ERROR,
+ 						("Read file \"%s\" failed(errCode=%d)!\n",
+ 						 src, retval));
++					retval = NDIS_STATUS_FAILURE;
++				}

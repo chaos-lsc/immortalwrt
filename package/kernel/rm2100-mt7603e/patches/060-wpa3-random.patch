@@ -1,0 +1,11 @@
+--- a/mt7603_wifi/common/bn_lib.c
++++ b/mt7603_wifi/common/bn_lib.c
+@@ -6400,2 +6400,0 @@
+-	time_t tim;
+-	UINT32 i;
+@@ -6425,4 +6423 @@
+-	NdisGetSystemUpTime((ULONG *)(&tim));
+-
+-	for (i = 0; i < bytes; i++)
+-		buf[i] = randombyte();
++	get_random_bytes(buf, bytes);

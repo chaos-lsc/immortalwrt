@@ -1,0 +1,52 @@
+--- a/mt_wifi/embedded/include/dot11_base.h
++++ b/mt_wifi/embedded/include/dot11_base.h
+@@ -128 +128 @@
+-	UCHAR Octet[0];
++	UCHAR Octet[];
+--- a/mt_wifi/embedded/include/security/dot11i_wpa.h
++++ b/mt_wifi/embedded/include/security/dot11i_wpa.h
+@@ -214 +214 @@
+-	UCHAR KeyMicAndData[0];
++	UCHAR KeyMicAndData[];
+--- a/mt_wifi/include/mcu/mt_cmd.h
++++ b/mt_wifi/include/mcu/mt_cmd.h
+@@ -4735,0 +4736 @@
++	struct_group(calibration,
+@@ -4759,0 +4761 @@
++	);
+@@ -4776,0 +4779 @@
++	struct_group(calibration,
+@@ -4798,0 +4802 @@
++	);
+--- a/mt_wifi/chips/mt7615.c
++++ b/mt_wifi/chips/mt7615.c
+@@ -418 +418,2 @@
+-		memcpy(&TxDPDResult.u4DPDG0_WF0_Prim,
++		BUILD_BUG_ON(sizeof(TxDPDResult.calibration) != TXDPD_SIZE);
++		memcpy(&TxDPDResult.calibration,
+@@ -422 +423 @@
+-		memcpy(&TxDPDResult.u4DPDG0_WF0_Prim,
++		memcpy(&TxDPDResult.calibration,
+@@ -598 +599,2 @@
+-	memcpy(&RxDcocResult.ucDCOCTBL_I_WF0_SX0_LNA[0],
++	BUILD_BUG_ON(sizeof(RxDcocResult.calibration) != RXDCOC_SIZE);
++	memcpy(&RxDcocResult.calibration,
+--- a/mt_wifi/embedded/common/cmm_rdm_mt.c
++++ b/mt_wifi/embedded/common/cmm_rdm_mt.c
+@@ -1829 +1829 @@
+-		memcpy(&RxDcocResult.ucDCOCTBL_I_WF0_SX0_LNA[0],
++		memcpy(&RxDcocResult.calibration,
+--- a/mt_wifi/mcu/mt_cmd.c
++++ b/mt_wifi/mcu/mt_cmd.c
+@@ -8669,4 +8669,2 @@
+-		os_move_mem(
+-			&CmdDCOCResult.RxDCOCResult.ucDCOCTBL_I_WF0_SX0_LNA[0],
+-			&pRxDcocResult->ucDCOCTBL_I_WF0_SX0_LNA[0],
+-			RXDCOC_SIZE);
++		os_move_mem(&CmdDCOCResult.RxDCOCResult.calibration,
++			    &pRxDcocResult->calibration, RXDCOC_SIZE);
+@@ -8798,2 +8796,2 @@
+-		os_move_mem(&CmdDPDResult.TxDpdResult.u4DPDG0_WF0_Prim,
+-			    &pTxDPDResult->u4DPDG0_WF0_Prim, TXDPD_SIZE);
++		os_move_mem(&CmdDPDResult.TxDpdResult.calibration,
++			    &pTxDPDResult->calibration, TXDPD_SIZE);

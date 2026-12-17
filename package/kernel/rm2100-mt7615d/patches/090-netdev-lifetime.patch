@@ -1,0 +1,174 @@
+--- a/mt_wifi/embedded/include/rt_os_util.h
++++ b/mt_wifi/embedded/include/rt_os_util.h
+@@ -212 +212,0 @@
+-INT RtmpOSNetDevOpsAlloc(PVOID *pNetDevOps);
+--- a/mt_wifi/include/os/rt_linux.h
++++ b/mt_wifi/include/os/rt_linux.h
+@@ -1754,4 +1754,0 @@
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 31)
+-INT RtmpOSNetDevOpsAlloc(IN PVOID *pNetDevOps);
+-#endif
+-
+--- a/mt_wifi/os/linux/rt_linux.c
++++ b/mt_wifi/os/linux/rt_linux.c
+@@ -1342,13 +1342,0 @@
+-#if (KERNEL_VERSION(2, 6, 31) <= LINUX_VERSION_CODE)
+-INT RtmpOSNetDevOpsAlloc(PVOID *pNetDevOps)
+-{
+-	*pNetDevOps = (PVOID)vmalloc(sizeof(struct net_device_ops));
+-
+-	if (*pNetDevOps) {
+-		os_zero_mem(*pNetDevOps, sizeof(struct net_device_ops));
+-		return NDIS_STATUS_SUCCESS;
+-	} else
+-		return NDIS_STATUS_FAILURE;
+-}
+-#endif
+-
+@@ -1411,9 +1398 @@
+-#if (KERNEL_VERSION(2, 6, 31) <= LINUX_VERSION_CODE)
+-	struct net_device_ops *pNetDevOps =
+-		(struct net_device_ops *)pNetDev->netdev_ops;
+-#endif
+ 	unregister_netdevice(pNetDev);
+-#if (KERNEL_VERSION(2, 6, 31) <= LINUX_VERSION_CODE)
+-	vfree(pNetDevOps);
+-	pNetDev->netdev_ops = NULL;
+-#endif
+@@ -1543,3 +1522 @@
+-#if (KERNEL_VERSION(2, 6, 31) <= LINUX_VERSION_CODE)
+-	struct net_device_ops *pNetDevOps = NULL;
+-#endif
++	size_t offset = ALIGN(privMemSize, __alignof__(struct net_device_ops));
+@@ -1548 +1525,3 @@
+-	status = RtmpOSNetDevAlloc(&pNetDev, privMemSize);
++	/* 注销完成之前，网络内核仍可能访问 netdev_ops。 */
++	status = RtmpOSNetDevAlloc(&pNetDev,
++				    offset + sizeof(struct net_device_ops));
+@@ -1557,14 +1536 @@
+-#if (KERNEL_VERSION(2, 6, 31) <= LINUX_VERSION_CODE)
+-	status = RtmpOSNetDevOpsAlloc((PVOID)&pNetDevOps);
+-
+-	if (status != NDIS_STATUS_SUCCESS) {
+-		MTWF_LOG(DBG_CAT_INIT, DBG_SUBCAT_ALL, DBG_LVL_TRACE,
+-			 ("Allocate net device ops fail!\n"));
+-		RtmpOSNetDevFree(pNetDev);
+-		return NULL;
+-	}
+-	MTWF_LOG(DBG_CAT_INIT, DBG_SUBCAT_ALL, DBG_LVL_TRACE,
+-		 ("Allocate net device ops success!\n"));
+-	pNetDev->netdev_ops = pNetDevOps;
+-
+-#endif
++	pNetDev->netdev_ops = netdev_priv(pNetDev) + offset;
+--- a/mt_wifi/embedded/common/wdev.c
++++ b/mt_wifi/embedded/common/wdev.c
+@@ -402,4 +402,6 @@
+-	init_vie_ctrl(wdev);
+-
+-	if (wdev_idx < 0)
++	if (wdev_idx < 0) {
++		wdev->if_dev = NULL;
+ 		return FALSE;
++	}
++
++	init_vie_ctrl(wdev);
+@@ -426,2 +428 @@
+-			NdisMoveMemory(RTMP_OS_NETDEV_GET_PHYADDR(wdev->if_dev),
+-				       wdev->if_addr, MAC_ADDR_LEN);
++			eth_hw_addr_set(wdev->if_dev, wdev->if_addr);
+--- a/mt_wifi/embedded/common/cmm_cfg.c
++++ b/mt_wifi/embedded/common/cmm_cfg.c
+@@ -896 +896 @@
+-static VOID rtmp_netdev_set(RTMP_ADAPTER *pAd, PNET_DEV net_dev)
++static INT rtmp_netdev_set(RTMP_ADAPTER *pAd, PNET_DEV net_dev)
+@@ -920,2 +920,2 @@
+-			RtmpOSNetDevFree(pAd->net_dev);
+-			return;
++			pAd->net_dev = NULL;
++			return NDIS_STATUS_FAILURE;
+@@ -932,2 +932,3 @@
+-			RtmpOSNetDevFree(pAd->net_dev);
+-			return;
++			wdev_deinit(pAd, wdev);
++			pAd->net_dev = NULL;
++			return NDIS_STATUS_FAILURE;
+@@ -937,0 +939 @@
++	return NDIS_STATUS_SUCCESS;
+@@ -973 +975 @@
+-		rtmp_netdev_set(pAd, pData);
++		Status = rtmp_netdev_set(pAd, pData);
+--- a/mt_wifi/os/linux/rt_main_dev.c
++++ b/mt_wifi/os/linux/rt_main_dev.c
+@@ -191,2 +191,4 @@
+-	if (VIRTUAL_IF_UP(pAd, net_dev) != 0)
++	if (VIRTUAL_IF_UP(pAd, net_dev) != 0) {
++		VIRTUAL_IF_DEINIT(pAd, net_dev);
+ 		return -1;
++	}
+@@ -584 +586,4 @@
+-	RTMP_DRIVER_NET_DEV_SET(pAd, net_dev);
++	if (RTMP_DRIVER_NET_DEV_SET(pAd, net_dev) != NDIS_STATUS_SUCCESS) {
++		RtmpOSNetDevFree(net_dev);
++		return NULL;
++	}
+@@ -812,2 +817,0 @@
+-	/*remove cfg */
+-	wpf_exit(pAd);
+@@ -857,0 +861 @@
++		wdev_deinit(pAd, RTMP_OS_NETDEV_GET_WDEV(net_dev));
+@@ -861,0 +866 @@
++	wpf_exit(pAd);
+--- a/mt_wifi/os/linux/pci_main_dev.c
++++ b/mt_wifi/os/linux/pci_main_dev.c
+@@ -394,0 +395 @@
++	wdev_deinit(pAd, RTMP_OS_NETDEV_GET_WDEV(net_dev));
+@@ -472 +473 @@
+-			RtmpOSNetDevDetach(net_dev);
++			unregister_netdev(net_dev);
+--- a/mt_wifi/os/linux/rt_profile.c
++++ b/mt_wifi/os/linux/rt_profile.c
+@@ -1726,0 +1727,3 @@
++	/* 接口初始化中断时不会执行正常的关闭回调。 */
++	kfree(pAd->EEPROMImage);
++	pAd->EEPROMImage = NULL;
+--- a/mt_wifi/embedded/ap/ap_mbss.c
++++ b/mt_wifi/embedded/ap/ap_mbss.c
+@@ -188,0 +189,2 @@
++			wdev_deinit(pAd, wdev);
++			wdev->if_dev = NULL;
+@@ -234,0 +237,6 @@
++		if (status != NDIS_STATUS_SUCCESS) {
++			wdev_deinit(pAd, wdev);
++			wdev->if_dev = NULL;
++			RtmpOSNetDevFree(pDevNew);
++			break;
++		}
+--- a/mt_wifi/embedded/ap/ap_apcli.c
++++ b/mt_wifi/embedded/ap/ap_apcli.c
+@@ -4898,0 +4899,2 @@
++			wdev_deinit(pAd, wdev);
++			wdev->if_dev = NULL;
+@@ -5070 +5072,7 @@
+-		RtmpOSNetDevAttach(pAd->OpMode, new_dev_p, pNetDevOps);
++		if (RtmpOSNetDevAttach(pAd->OpMode, new_dev_p, pNetDevOps) !=
++		    NDIS_STATUS_SUCCESS) {
++			wdev_deinit(pAd, wdev);
++			wdev->if_dev = NULL;
++			RtmpOSNetDevFree(new_dev_p);
++			break;
++		}
+--- a/mt_wifi/embedded/ap/ap_wds.c
++++ b/mt_wifi/embedded/ap/ap_wds.c
+@@ -1701,0 +1702,2 @@
++			wdev_deinit(pAd, wdev);
++			wdev->if_dev = NULL;
+@@ -1727 +1729,7 @@
+-		RtmpOSNetDevAttach(pAd->OpMode, pWdsNetDev, pNetDevOps);
++		if (RtmpOSNetDevAttach(pAd->OpMode, pWdsNetDev, pNetDevOps) !=
++		    NDIS_STATUS_SUCCESS) {
++			wdev_deinit(pAd, wdev);
++			wdev->if_dev = NULL;
++			RtmpOSNetDevFree(pWdsNetDev);
++			break;
++		}

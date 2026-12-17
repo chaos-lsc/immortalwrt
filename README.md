@@ -1,93 +1,50 @@
-<img src="https://avatars.githubusercontent.com/u/53193414?s=200&v=4" alt="logo" width="200" height="200" align="right">
+# ImmortalWrt - Redmi AC2100 (RM2100)
 
-# Project ImmortalWrt
+本项目为红米路由器 AC2100（MT7621）移植了联发科 SDK 的 MT7603E、MT7615D 无线驱动和硬件 NAT（HNAT），可在 LuCI 中管理双频无线网络、无线中继和双频引导。
 
-ImmortalWrt is a fork of [OpenWrt](https://openwrt.org), with more packages ported, more devices supported, default optimized profiles and localization modifications for mainland China users.<br/>
-Compared to upstream, we allow to use (non-upstreamable) modifications/hacks to provide better feature/performance/support.
+[构建固件](docs/rm2100-mtk-wifi-port.md#构建镜像) · [验证镜像](docs/rm2100-mtk-wifi-port.md#镜像验证) · [按功能审查代码](docs/rm2100-code-review.md)
 
-Default login address: http://192.168.1.1 or http://immortalwrt.lan, username: __root__, password: _none_.
+## 上游版本
 
-## Download
-Built firmware images are available for many architectures and come with a package selection to be used as WiFi home router. To quickly find a factory image usable to migrate from a vendor stock firmware to ImmortalWrt, try the *Firmware Selector*.
+### ImmortalWrt · [`fd1d588`](https://github.com/immortalwrt/immortalwrt/commit/fd1d588c866204832bd7dbefd1c22add17128454)
 
-- [ImmortalWrt Firmware Selector](https://firmware-selector.immortalwrt.org/)
+内核版本为 Linux 6.18.66，构建目标为 `ramips/mt7621`。仓库提供 [RM2100 构建配置](config/rm2100-mtwifi.config) 和 [软件源版本清单](config/rm2100-mtwifi.feeds)。
 
-If your device is supported, please follow the **Info** link to see install instructions or consult the support resources listed below.
+### MediaTek SDK · [`edd2546`](https://github.com/padavanonly/immortalwrt/commit/edd25462a13ab1fde900869b4d1464601d857dc3)
 
-## Development
-To build your own firmware you need a GNU/Linux, BSD or macOS system (case sensitive filesystem required). Cygwin is unsupported because of the lack of a case sensitive file system.<br/>
+无线和 HNAT 驱动取自 `padavanonly/immortalwrt`。[rm2100-sdk.mk](include/rm2100-sdk.mk) 记录了源码归档的下载地址和 SHA-256 校验值。
 
-  ### Requirements
-  To build with this project, Debian 11 is preferred. And you need use the CPU based on AMD64 architecture, with at least 4GB RAM and 25 GB available disk space. Make sure the __Internet__ is accessible.
+## 无线网络
 
-  The following tools are needed to compile ImmortalWrt, the package names vary between distributions.
+> [!WARNING]
+> 使用全新配置首次启动时，两个频段的网络名称均为 **RM2100**。覆盖范围内的设备**无需密码即可加入局域网**。请在 LuCI「网络 → 无线」中编辑主网络，选择 WPA2-PSK (AES) 并设置密码。
 
-  - Here is an example for Debian/Ubuntu users:<br/>
-    - Method 1:
-      <details>
-        <summary>Setup dependencies via APT</summary>
+| 频段 | 驱动 | 主接入点 | 无线客户端 | 默认信道 | 默认带宽 |
+| --- | --- | --- | --- | --- | --- |
+| 2.4 GHz | [MT7603E](package/kernel/rm2100-mt7603e/) | `ra0` | `apcli0` | 6 | 20 MHz |
+| 5 GHz | [MT7615D](package/kernel/rm2100-mt7615d/) | `rai0` | `apclii0` | 36 | 80 MHz |
 
-        ```bash
-        sudo apt update -y
-        sudo apt full-upgrade -y
-        sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
-          bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
-          g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
-          libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
-          libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
-          ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
-          python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
-          upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
-        ```
-      </details>
-    - Method 2:
-      ```bash
-      sudo bash -c 'bash <(curl -s https://build-scripts.immortalwrt.org/init_build_environment.sh)'
-      ```
+[双频引导](package/network/services/rm2100-bndstrg/)默认启用。启用期间，在 LuCI 中修改任一主网络的名称或密码，另一频段会同步更新。路由器根据信号强度向支持 802.11v BTM 的终端发送切换建议。
 
-  Note:
-  - Do everything as an unprivileged user, not root, without sudo.
-  - Using CPUs based on other architectures should be fine to compile ImmortalWrt, but more hacks are needed - No warranty at all.
-  - You must __not__ have spaces or non-ascii characters in PATH or in the work folders on the drive.
-  - If you're using Windows Subsystem for Linux (or WSL), removing Windows folders from PATH is required, please see [Build system setup WSL](https://openwrt.org/docs/guide-developer/build-system/wsl) documentation.
-  - Using macOS as the host build OS is __not__ recommended. No warranty at all. You can get tips from [Build system setup macOS](https://openwrt.org/docs/guide-developer/build-system/buildroot.exigence.macosx) documentation.
-  - For more details, please see [Build system setup](https://openwrt.org/docs/guide-developer/build-system/install-buildsystem) documentation.
+## 硬件 NAT 与无线中继
 
-  ### Quickstart
-  1. Run `git clone -b <branch> --single-branch --filter=blob:none https://github.com/immortalwrt/immortalwrt` to clone the source code.
-  2. Run `cd immortalwrt` to enter source directory.
-  3. Run `./scripts/feeds update -a` to obtain all the latest package definitions defined in feeds.conf / feeds.conf.default
-  4. Run `./scripts/feeds install -a` to install symlinks for all obtained packages into package/feeds/
-  5. Run `make menuconfig` to select your preferred configuration for the toolchain, target system & firmware packages.
-  6. Run `make` to build your firmware. This will download all sources, build the cross-compile toolchain and then cross-compile the GNU/Linux kernel & all chosen applications for your target system.
+> [!IMPORTANT]
+> 使用 SDK HNAT 时，请保持 firewall4 的 `flow_offloading` 和 `flow_offloading_hw` 关闭。保留配置升级后，请检查这两个选项。使用 swconfig 的旧系统升级到本项目的 DSA 固件时，需要重新配置有线网络。
 
-  ### Related Repositories
-  The main repository uses multiple sub-repositories to manage packages of different categories. All packages are installed via the OpenWrt package manager called opkg. If you're looking to develop the web interface or port packages to ImmortalWrt, please find the fitting repository below.
-  - [LuCI Web Interface](https://github.com/immortalwrt/luci): Modern and modular interface to control the device via a web browser.
-  - [ImmortalWrt Packages](https://github.com/immortalwrt/packages): Community repository of ported packages.
-  - [OpenWrt Routing](https://github.com/openwrt/routing): Packages specifically focused on (mesh) routing.
-  - [OpenWrt Video](https://github.com/openwrt/video): Packages specifically focused on display servers and clients (Xorg and Wayland).
+### 硬件转发支持范围
 
-## Support Information
-For a list of supported devices see the [OpenWrt Hardware Database](https://openwrt.org/supported_devices)
-  ### Documentation
-  - [Quick Start Guide](https://openwrt.org/docs/guide-quick-start/start)
-  - [User Guide](https://openwrt.org/docs/guide-user/start)
-  - [Developer Documentation](https://openwrt.org/docs/guide-developer/start)
-  - [Technical Reference](https://openwrt.org/docs/techref/start)
+| 转发路径 | 驱动实现 | 主要条件 |
+| --- | --- | --- |
+| 有线 LAN ↔ WAN | IPv4 NAT、IPv6 五元组路由 | 连接跟踪已确认 TCP 或 UDP 连接 |
+| 无线接入点 ↔ WAN | 主接入点和附加接入点的路由转发 | 无线接口已注册，连接跟踪已确认 |
+| 无线客户端 ↔ 有线 LAN 或无线接入点 | 无线中继的单播桥接 | 网桥已学习到目的 MAC 地址对应的出口 |
 
-  ### Support Community
-  - Support Chat: group [@ctcgfw_openwrt_discuss](https://t.me/ctcgfw_openwrt_discuss) on [Telegram](https://telegram.org/).
-  - Support Chat: group [#immortalwrt](https://matrix.to/#/#immortalwrt:matrix.org) on [Matrix](https://matrix.org/).
+[HNAT 驱动](package/kernel/rm2100-hnat/)跳过分片报文以及数据包标记或连接标记非零的流量。QEMU 测试覆盖标记检查、邻居变化和流表清理。各路径的硬件加速效果、吞吐量和中继重连仍需[实机验证](docs/rm2100-mtk-wifi-port.md#校准和实机验证)。
 
-## License
-ImmortalWrt is licensed under [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html).
+## 致谢
 
-## Acknowledgements
-<table>
-  <tr>
-    <td><a href="https://dlercloud.com/"><img src="https://user-images.githubusercontent.com/22235437/111103249-f9ec6e00-8588-11eb-9bfc-67cc55574555.png" width="183" height="52" border="0" alt="Dler Cloud"></a></td>
-    <td><a href="https://www.jetbrains.com/"><img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jb_square.png" width="120" height="120" border="0" alt="JetBrains Black Box Logo logo"></a></td>
-    <td><a href="https://sourceforge.net/"><img src="https://sourceforge.net/sflogo.php?type=17&group_id=3663829" alt="SourceForge" width=200></a></td>
-  </tr>
-</table>
+感谢 ImmortalWrt 社区和 padavanonly 提供系统及驱动源码，感谢 jumptosun 提供 [HNAT 内存泄漏修复补丁](https://github.com/jumptosun/immortalwrt/commit/019c58993cdacc57274ba0f06a62a1598aff7c62)。
+
+## 许可证
+
+ImmortalWrt 采用 [GPL-2.0-only](COPYING) 许可证。

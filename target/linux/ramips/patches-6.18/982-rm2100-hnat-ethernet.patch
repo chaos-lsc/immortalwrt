@@ -1,0 +1,303 @@
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.h
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.h
+@@ -345,6 +345,7 @@
+ #define TX_DMA_TSO		BIT(28)
+ #define TX_DMA_FPORT_SHIFT	25
+ #define TX_DMA_FPORT_MASK	0x7
++#define TX_DMA_FPORT_PPE_V1	4
+ #define TX_DMA_INS_VLAN		BIT(16)
+ 
+ /* QDMA descriptor txd3 */
+@@ -1179,6 +1180,7 @@ struct mtk_tx_dma_desc_info {
+ 	u8		vlan:1;
+ 	u8		first:1;
+ 	u8		last:1;
++	u8		to_ppe:1;
+ };
+ 
+ struct mtk_reg_map {
+@@ -1264,6 +1266,7 @@ struct mtk_soc_data {
+ 	netdev_features_t hw_features;
+ 	bool		has_accounting;
+ 	bool		disable_pll_modes;
++	bool		rm2100_hnat;
+ 	struct {
+ 		u32	desc_shift;
+ 		u32	dma_max_len;
+@@ -1426,6 +1429,7 @@ struct mtk_mac {
+ 	unsigned int			syscfg0;
+ 	struct notifier_block		device_notifier;
+ 	u8				dsa_queue_base;
++	bool				rm2100_open;
+ 	u8				dsa_port_rank[MTK_DSA_USER_PORT_MAX];
+ };
+ 
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
+@@ -34,6 +34,7 @@
+ #include <net/checksum.h>
+ #include <net/page_pool/helpers.h>
+ #include <linux/genalloc.h>
++#include <linux/rm2100_hnat.h>
+ 
+ #include "mtk_eth_soc.h"
+ #include "mtk_wed.h"
+@@ -54,6 +55,11 @@
+ #define TX_DESC_OFS(eth, i) \
+ 	((i) << (eth)->soc->tx.desc_shift)
+ 
++static bool mtk_uses_rm2100_hnat(const struct mtk_eth *eth)
++{
++	return IS_ENABLED(CONFIG_RM2100_SDK_HNAT) && eth->soc->rm2100_hnat;
++}
++
+ static const struct mtk_reg_map mtk_reg_map = {
+ 	.tx_irq_mask		= 0x1a1c,
+ 	.tx_irq_status		= 0x1a18,
+@@ -1529,7 +1535,7 @@ static void mtk_tx_set_dma_desc_v1(struct net_device *dev, void *txd,
+ 		data |= TX_DMA_LS0;
+ 	WRITE_ONCE(desc->txd3, data);
+ 
+-	data = (mac->id + 1) << TX_DMA_FPORT_SHIFT; /* forward port */
++	data = (info->to_ppe ? TX_DMA_FPORT_PPE_V1 : mac->id + 1) << TX_DMA_FPORT_SHIFT;
+ 	if (info->first) {
+ 		if (info->gso)
+ 			data |= TX_DMA_TSO;
+@@ -1712,8 +1718,12 @@ static int mtk_tx_map(struct sk_buff *skb, struct net_device *dev,
+ 	int queue = skb_get_queue_mapping(skb);
+ 	int i, frag_size = skb_headlen(skb);
+ 	bool gso_v4, gso_fraglist;
++	bool to_ppe = mtk_uses_rm2100_hnat(eth) && rm2100_hnat_is_to_ppe(skb);
+ 	int offset = 0;
+ 
++	if (unlikely(to_ppe && !rm2100_hnat_active()))
++		return -ENETDOWN;
++
+ 	txq = netdev_get_tx_queue(dev, queue);
+ 	itxd = ring->next_free;
+ 	if (itxd == ring->last_free)
+@@ -1733,6 +1743,7 @@ next:
+ 		.vlan = skb_vlan_tag_present(skb),
+ 		.vlan_tci = skb_vlan_tag_get(skb),
+ 		.first = true,
++		.to_ppe = to_ppe,
+ 	};
+ 
+ 	if (cur_skb != skb) {
+@@ -1808,6 +1819,7 @@ next:
+ 		frag_size = skb_frag_size(frag);
+ 		memset(&txd_info, 0, sizeof(struct mtk_tx_dma_desc_info));
+ 		txd_info.qid = queue;
++		txd_info.to_ppe = to_ppe;
+ 		offset = 0;
+ 		while (frag_size) {
+ 			txd_info.size = min_t(unsigned int, frag_size,
+@@ -2469,6 +2481,10 @@ static int mtk_poll_rx(struct napi_struct *napi, int budget,
+ 			default:
+ 				break;
+ 			}
++		} else if (mtk_uses_rm2100_hnat(eth) &&
++			   RX_DMA_GET_SPORT(trxd.rxd4) == PSE_QDMA_TX_PORT) {
++			/* 无线回送报文来自 QDMA，使用第一个 GMAC 接收。 */
++			mac = MTK_GMAC1_ID;
+ 		} else if (!MTK_HAS_CAPS(eth->soc->caps, MTK_SOC_MT7628) &&
+ 			   !(trxd.rxd4 & RX_DMA_SPECIAL_TAG)) {
+ 			mac = RX_DMA_GET_SPORT(trxd.rxd4) - 1;
+@@ -2591,6 +2607,11 @@ static int mtk_poll_rx(struct napi_struct *napi, int budget,
+ 			skb->ip_summed = CHECKSUM_UNNECESSARY;
+ 		else
+ 			skb_checksum_none_assert(skb);
++
++		/* 保留完整以太网头和 DSA 标签，供 SDK 处理 PPE 返回的报文。 */
++		if (mtk_uses_rm2100_hnat(eth) && rm2100_hnat_eth_rx(skb, trxd.rxd4))
++			goto skip_rx;
++
+ 		skb->protocol = eth_type_trans(skb, netdev);
+ 
+ 		/* When using VLAN untagging in combination with DSA, the
+@@ -2605,7 +2626,8 @@ static int mtk_poll_rx(struct napi_struct *napi, int budget,
+ 				skb_dst_set_noref(skb, &eth->dsa_meta[port]->dst);
+ 		}
+ 
+-		if (reason == MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED)
++		if (!mtk_uses_rm2100_hnat(eth) &&
++		    reason == MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED)
+ 			mtk_ppe_check_skb(eth->ppe[ppe_idx], skb, hash, -1, 0);
+ 
+ 		skb_record_rx_queue(skb, 0);
+@@ -3878,6 +3900,8 @@ static int mtk_max_gmac_mtu(struct mtk_eth *eth)
+ 	return max_mtu;
+ }
+ 
++static void mtk_shutdown_dma(struct mtk_eth *eth);
++
+ static int mtk_open(struct net_device *dev)
+ {
+ 	struct mtk_mac *mac = netdev_priv(dev);
+@@ -3934,6 +3958,18 @@ static int mtk_open(struct net_device *dev)
+ 		for (i = 0; i < ARRAY_SIZE(eth->ppe); i++)
+ 			mtk_ppe_update_mtu(eth->ppe[i], mtu);
+ 
++		if (mtk_uses_rm2100_hnat(eth)) {
++			err = rm2100_hnat_fe_start(eth->base, eth->dma_dev);
++			if (err) {
++				netdev_err(dev, "HNAT start failed: %d\n", err);
++				for (i = 0; i < MTK_MAX_DEVS; i++)
++					if (eth->netdev[i])
++						mtk_gdm_config(eth, i, MTK_GDMA_DROP_ALL);
++				mtk_shutdown_dma(eth);
++				phylink_disconnect_phy(mac->phylink);
++				return err;
++			}
++		}
+ 		napi_enable(&eth->tx_napi);
+ 		napi_enable(&eth->rx_napi);
+ 		mtk_tx_irq_enable(eth, MTK_TX_DONE_INT);
+@@ -3946,6 +3982,11 @@ static int mtk_open(struct net_device *dev)
+ 	phylink_start(mac->phylink);
+ 	netif_tx_start_all_queues(dev);
+ 
++	if (mtk_uses_rm2100_hnat(eth)) {
++		mac->rm2100_open = true;
++		return 0;
++	}
++
+ 	if (mtk_is_netsys_v2_or_greater(eth))
+ 		return 0;
+ 
+@@ -4002,6 +4043,15 @@ static void mtk_stop_dma(struct mtk_eth *eth, u32 glo_cfg)
+ 	}
+ }
+ 
++static void mtk_shutdown_dma(struct mtk_eth *eth)
++{
++	if (MTK_HAS_CAPS(eth->soc->caps, MTK_QDMA))
++		mtk_stop_dma(eth, eth->soc->reg_map->qdma.glo_cfg);
++	mtk_stop_dma(eth, eth->soc->reg_map->pdma.glo_cfg);
++
++	mtk_dma_free(eth);
++}
++
+ static int mtk_stop(struct net_device *dev)
+ {
+ 	struct mtk_mac *mac = netdev_priv(dev);
+@@ -4008,6 +4058,13 @@ static int mtk_stop(struct net_device *dev)
+ 	struct mtk_eth *eth = mac->hw;
+ 	int i;
+ 
++	/* 复位后启动失败时，dev_close 会再次调用此函数。 */
++	if (mtk_uses_rm2100_hnat(eth)) {
++		if (!mac->rm2100_open)
++			return 0;
++		mac->rm2100_open = false;
++	}
++
+ 	phylink_stop(mac->phylink);
+ 
+ 	netif_tx_disable(dev);
+@@ -4029,11 +4086,9 @@ static int mtk_stop(struct net_device *dev)
+ 	cancel_work_sync(&eth->rx_dim.work);
+ 	cancel_work_sync(&eth->tx_dim.work);
+ 
+-	if (MTK_HAS_CAPS(eth->soc->caps, MTK_QDMA))
+-		mtk_stop_dma(eth, eth->soc->reg_map->qdma.glo_cfg);
+-	mtk_stop_dma(eth, eth->soc->reg_map->pdma.glo_cfg);
+-
+-	mtk_dma_free(eth);
++	if (mtk_uses_rm2100_hnat(eth))
++		rm2100_hnat_fe_stop();
++	mtk_shutdown_dma(eth);
+ 
+ 	for (i = 0; i < ARRAY_SIZE(eth->ppe); i++)
+ 		mtk_ppe_stop(eth->ppe[i]);
+@@ -4544,7 +4599,12 @@ static int mtk_hw_init(struct mtk_eth *eth, bool reset)
+ 	 */
+ 	val = mtk_r32(eth, MTK_CDMQ_IG_CTRL);
+ 	mtk_w32(eth, val | MTK_CDMQ_STAG_EN, MTK_CDMQ_IG_CTRL);
+-	if (mtk_is_netsys_v1(eth)) {
++	if (mtk_uses_rm2100_hnat(eth)) {
++		/* LAN 使用 DSA，WAN 直连 PHY，两个端口共用 PDMA。 */
++		val = mtk_r32(eth, MTK_CDMP_IG_CTRL);
++		mtk_w32(eth, val & ~MTK_CDMP_STAG_EN, MTK_CDMP_IG_CTRL);
++		mtk_w32(eth, 0, MTK_CDMP_EG_CTRL);
++	} else if (mtk_is_netsys_v1(eth)) {
+ 		val = mtk_r32(eth, MTK_CDMP_IG_CTRL);
+ 		mtk_w32(eth, val | MTK_CDMP_STAG_EN, MTK_CDMP_IG_CTRL);
+ 
+@@ -4860,7 +4920,8 @@ static int mtk_cleanup(struct mtk_eth *eth)
+ static int mtk_cleanup(struct mtk_eth *eth)
+ {
+ 	mtk_sgmii_destroy(eth);
+-	mtk_unreg_dev(eth);
++	if (!mtk_uses_rm2100_hnat(eth))
++		mtk_unreg_dev(eth);
+ 	mtk_free_dev(eth);
+ 	cancel_work_sync(&eth->pending_work);
+ 	cancel_delayed_work_sync(&eth->reset.monitor_work);
+@@ -5569,6 +5630,23 @@
+ 				 MTK_ETH_NETSYS_V2_SRAM_SIZE, NUMA_NO_NODE);
+ }
+ 
++static bool mtk_rm2100_hnat_enabled(struct device *dev)
++{
++	struct device_node *hnat __free(device_node) = NULL;
++	struct device_node *fe __free(device_node) = NULL;
++
++	if (!IS_ENABLED(CONFIG_RM2100_SDK_HNAT) ||
++	    !of_machine_is_compatible("xiaomi,redmi-router-ac2100") ||
++	    !of_device_is_compatible(dev->of_node, "mediatek,mt7621-eth"))
++		return false;
++
++	hnat = of_find_compatible_node(NULL, NULL, "mediatek,mtk-hnat_v1");
++	if (!of_device_is_available(hnat))
++		return false;
++	fe = of_parse_phandle(hnat, "mediatek,eth", 0);
++	return fe == dev->of_node;
++}
++
+ static int mtk_probe(struct platform_device *pdev)
+ {
+ 	struct resource *res = NULL;
+@@ -5581,6 +5659,19 @@ static int mtk_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 
+ 	eth->soc = of_device_get_match_data(&pdev->dev);
++	if (mtk_rm2100_hnat_enabled(&pdev->dev)) {
++		struct mtk_soc_data *soc;
++
++		/* 仅此 FE 由 SDK 管理 PPE，跳过原生流表和 TC 硬件卸载。 */
++		soc = devm_kmemdup(&pdev->dev, eth->soc, sizeof(*soc), GFP_KERNEL);
++		if (!soc)
++			return -ENOMEM;
++		soc->offload_version = 0;
++		soc->ppe_num = 0;
++		soc->hw_features &= ~NETIF_F_HW_TC;
++		soc->rm2100_hnat = true;
++		eth->soc = soc;
++	}
+ 
+ 	eth->dev = &pdev->dev;
+ 	eth->dma_dev = &pdev->dev;
+@@ -5891,6 +5982,14 @@ static void mtk_remove(struct platform_device *pdev)
+ 	struct mtk_mac *mac;
+ 	int i;
+ 
++	if (mtk_uses_rm2100_hnat(eth)) {
++		/* 注销时由网络核心在 RTNL 保护下关闭仍在运行的端口。 */
++		cancel_delayed_work_sync(&eth->reset.monitor_work);
++		mtk_unreg_dev(eth);
++		cancel_work_sync(&eth->pending_work);
++		goto stop_hw;
++	}
++
+ 	/* stop all devices to make sure that dma is properly shut down */
+ 	for (i = 0; i < MTK_MAX_DEVS; i++) {
+ 		if (!eth->netdev[i])
+@@ -5900,6 +5999,7 @@ static void mtk_remove(struct platform_device *pdev)
+ 		phylink_disconnect_phy(mac->phylink);
+ 	}
+ 
++stop_hw:
+ 	mtk_wed_exit();
+ 	mtk_hw_deinit(eth);
+ 

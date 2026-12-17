@@ -1,0 +1,130 @@
+--- a/mt_wifi/embedded/ap/ap_band_steering.c
++++ b/mt_wifi/embedded/ap/ap_band_steering.c
+@@ -2478,0 +2479,2 @@
++	BOOLEAN replay = onoff->OnOff &&
++		onoff->BndStrgMode == POST_CONNECTION_STEERING;
+@@ -2480 +2482,2 @@
+-	if (onoff->OnOff && (table->bEnabled ^ onoff->OnOff)) {
++	if (onoff->OnOff && (table->bEnabled ^ onoff->OnOff) &&
++	    !replay) {
+@@ -2507,2 +2510,0 @@
+-		BndStrg_Send_NeighborReport(pAd, table);
+-		table->BndStrgMode = onoff->BndStrgMode;
+@@ -2523 +2524,6 @@
+-	BndStrg_Tbl_Enable(table, onoff->OnOff, onoff->ucIfName);
++	if (onoff->OnOff) {
++		table->BndStrgMode = onoff->BndStrgMode;
++		BndStrg_Send_NeighborReport(pAd, table);
++	}
++
++	BndStrg_Tbl_Enable(table, onoff->OnOff, onoff->ucIfName);
+@@ -2528,2 +2534,32 @@
+ 		table->DaemonPid = 0xffffffff;
++
++	if (replay && table->bEnabled) {
++		for (i = 1; VALID_UCAST_ENTRY_WCID(pAd, i); i++) {
++			MAC_TABLE_ENTRY *sta = &pAd->MacTab.Content[i];
++			BNDSTRG_MSG event = { .Action = CLI_EVENT };
++			struct bnd_msg_cli_event *cli = &event.data.cli_event;
++			struct bnd_msg_cli_assoc *assoc = &cli->data.cli_assoc;
++
++			NdisAcquireSpinLock(&pAd->MacTabLock);
++			if (!IS_ENTRY_CLIENT(sta) || sta->Sst != SST_ASSOC ||
++			    !sta->wdev || sta->func_tb_idx >= pAd->ApCfg.BssidNum ||
++			    !pAd->ApCfg.BndStrgBssIdx[sta->func_tb_idx] ||
++			    Get_BndStrgTable(pAd, sta->func_tb_idx) != table) {
++				NdisReleaseSpinLock(&pAd->MacTabLock);
++				continue;
++			}
++			COPY_MAC_ADDR(cli->Addr, sta->Addr);
++			cli->FrameType = APMT2_PEER_ASSOC_REQ;
++			cli->Band = BAND_5G;
++			cli->Channel = sta->wdev->channel;
++			assoc->bAllowStaConnectInHt = IS_HT_STA(sta);
++			assoc->bVHTCapable = IS_VHT_STA(sta);
++			assoc->Nss = GetNssFromHTCapRxMCSBitmask(
++				get_unaligned_le32(sta->HTCapability.MCSSet));
++			assoc->BTMSupport = sta->BssTransitionManmtSupport;
++			NdisReleaseSpinLock(&pAd->MacTabLock);
++			BndStrgSendMsg(pAd, &event);
++		}
++	}
++
+ 	return;
+@@ -2596 +2632,3 @@
+-	if (wrq->u.data.length > sizeof(BNDSTRG_MSG)) {
++	BUILD_BUG_ON(sizeof(BNDSTRG_MSG) != 80);
++	BUILD_BUG_ON(offsetof(BNDSTRG_MSG, data) != 8);
++	if (wrq->u.data.length != sizeof(BNDSTRG_MSG)) {
+@@ -2603,2 +2641,4 @@
+ 					wrq->u.data.length);
++		if (Status)
++			return BND_STRG_INVALID_ARG;
+ 	}
+@@ -2658 +2699,2 @@
+-			if (pEntry && (apidx == pEntry->func_tb_idx) &&
++			if (table->BndStrgMode != POST_CONNECTION_STEERING &&
++			    pEntry && (apidx == pEntry->func_tb_idx) &&
+@@ -2741,6 +2782,9 @@
+-			request_mode = (unsigned char *)req_data->btm_req;
+-			if ((*request_mode) & DISASSOC_IMMINENT) {
+-				/* imminent dis-assoc BTM Req, delete entry from driver table */
+-				BndStrg_DeleteEntry(
+-					table, req_data->peer_mac_addr, 0xFF);
+-			}
++			if (req_data->btm_req_len != 4 ||
++			    cmd_data->command_len != sizeof(*req_data) + 4 +
++				sizeof(RRM_NEIGHBOR_REP_INFO) ||
++			    sizeof(*cmd_data) + cmd_data->command_len >
++				sizeof(msg->data.wnm_cmd_data))
++				return BND_STRG_INVALID_ARG;
++			request_mode = (unsigned char *)req_data->btm_req;
++			if (*request_mode & DISASSOC_IMMINENT)
++				return BND_STRG_INVALID_ARG;
+@@ -2748 +2792,4 @@
+-			if (pEntry != NULL) {
++			if (pEntry && pEntry->func_tb_idx == apidx &&
++			    pEntry->Sst == SST_ASSOC && IS_ENTRY_CLIENT(pEntry) &&
++			    pEntry->BssTransitionManmtSupport &&
++			    pAd->ApCfg.BndStrgBssIdx[apidx]) {
+@@ -2897,2 +2944,2 @@
+-			     sizeof(RRM_NEIGHBOR_REP_INFO) + 3);
+-	/* Size 3 is for the preference sub element in neighbor report*/
++			     sizeof(RRM_NEIGHBOR_REP_INFO) + 2 + 3);
++	/* 邻居报告包含两个字节的 IE 头部和三个字节的偏好子元素。 */
+@@ -2911,2 +2958 @@
+-				    sizeof(RRM_NEIGHBOR_REP_INFO) + 3);
+-	/* Size 3 is for the preference sub element in neighbor report*/
++				    sizeof(RRM_NEIGHBOR_REP_INFO) + 2 + 3);
+@@ -2973,2 +3019,9 @@
+-	if (!IsFound)
++	if (!IsFound) {
++		BOOLEAN cancelled;
++
++		RTMP_SEM_EVENT_WAIT(&pWNMCtrl->BTMPeerListLock, Ret);
++		DlListDel(&BTMPeerEntry->List);
++		RTMP_SEM_EVENT_UP(&pWNMCtrl->BTMPeerListLock);
++		RTMPReleaseTimer(&BTMPeerEntry->WaitPeerBTMRspTimer, &cancelled);
+ 		os_free_mem(BTMPeerEntry);
++	}
+--- a/mt_wifi/embedded/ap/ap_cfg.c
++++ b/mt_wifi/embedded/ap/ap_cfg.c
+@@ -5777 +5777,2 @@
+-		BndStrg_MsgHandle(pAd, wrq, pObj->ioctl_if);
++		if (BndStrg_MsgHandle(pAd, wrq, pObj->ioctl_if) != BND_STRG_SUCCESS)
++			Status = -EINVAL;
+--- a/mt_wifi/embedded/common/wnm.c
++++ b/mt_wifi/embedded/common/wnm.c
+@@ -166,2 +166,4 @@
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+@@ -1718 +1720,3 @@
+-	VarLen = Elem->MsgLen -
++	if (Elem->MsgLen < sizeof(HEADER_802_11) + 3 + 2)
++		return;
++	VarLen = Elem->MsgLen -
+@@ -1748 +1752 @@
+-	Len = Elem->MsgLen;
++	Len += Event->u.PEER_BTM_RSP_DATA.BTMRspLen;

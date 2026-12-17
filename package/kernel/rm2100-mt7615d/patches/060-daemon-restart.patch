@@ -1,0 +1,18 @@
+--- a/mt_wifi/embedded/ap/ap_band_steering.c
++++ b/mt_wifi/embedded/ap/ap_band_steering.c
+@@ -2846,0 +2847,2 @@
++			unsigned int i;
++
+@@ -2851 +2853,11 @@
+-			BndStrg_Release(pAd);
++			/* 保留接口状态，允许重启后的服务重新登记。 */
++			for (i = 0; i < ARRAY_SIZE(pAd->ApCfg.BndStrgTable); i++) {
++				PBND_STRG_CLI_TABLE table = &pAd->ApCfg.BndStrgTable[i];
++				BNDSTRG_MSG stop = { .Action = BNDSTRG_ONOFF };
++
++				if (!table->bInitialized || !table->bEnabled)
++					continue;
++				strscpy(stop.data.onoff.ucIfName, table->ucIfName,
++					sizeof(stop.data.onoff.ucIfName));
++				BndStrg_handle_onoff_event(pAd, table, &stop);
++			}

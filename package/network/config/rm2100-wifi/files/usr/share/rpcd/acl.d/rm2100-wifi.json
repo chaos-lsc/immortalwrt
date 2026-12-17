@@ -1,0 +1,12 @@
+{
+	"luci-mod-network-config": {
+		"read": {
+			"ubus": { "file": [ "read" ], "service": [ "list" ], "system": [ "info" ] },
+			"file": {
+				"/usr/sbin/rm2100-wifi-status": [ "exec" ],
+				"/var/run/rm2100/bndstrg.json": [ "read" ],
+				"/tmp/run/rm2100/bndstrg.json": [ "read" ]
+			}
+		}
+	}
+}

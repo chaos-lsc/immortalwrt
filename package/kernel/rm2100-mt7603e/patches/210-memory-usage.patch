@@ -1,0 +1,101 @@
+--- a/mt7603_wifi/include/mlme.h
++++ b/mt7603_wifi/include/mlme.h
+@@ -1124,4 +1124,18 @@
+ } BSS_TABLE, *PBSS_TABLE;
+-
+-
++
++#if defined(WH_EZ_SETUP) || defined(APCLI_OWE_SUPPORT)
++typedef BSS_TABLE APCLI_CANDIDATE_TABLE;
++#else
++typedef struct {
++	UCHAR Bssid[MAC_ADDR_LEN];
++	UCHAR Channel;
++	CHAR Rssi;
++} APCLI_CANDIDATE;
++
++typedef struct {
++	UCHAR BssNr;
++	APCLI_CANDIDATE BssEntry[MAX_LEN_OF_BSS_TABLE];
++} APCLI_CANDIDATE_TABLE;
++#endif
++
+ struct raw_rssi_info{
+@@ -1255,5 +1269,3 @@ typedef struct _MLME_AUX {
+-    BSS_TABLE           SsidBssTab;     /* AP list for the same SSID */
+-    BSS_TABLE           RoamTab;        /* AP list eligible for roaming */
++	APCLI_CANDIDATE_TABLE SsidBssTab;
+     ULONG               BssIdx;
+-    ULONG               RoamIdx;
+ 	BOOLEAN				CurrReqIsFromNdis;
+--- a/mt7603_wifi/ap/ap_apcli.c
++++ b/mt7603_wifi/ap/ap_apcli.c
+@@ -3677,2 +3677,30 @@
+ #ifdef APCLI_AUTO_CONNECT_SUPPORT
++static void ApCliAddCandidate(APCLI_CANDIDATE_TABLE *tab, const BSS_ENTRY *entry)
++{
++#if defined(WH_EZ_SETUP) || defined(APCLI_OWE_SUPPORT)
++	tab->BssEntry[tab->BssNr++] = *entry;
++#else
++	APCLI_CANDIDATE *candidate = &tab->BssEntry[tab->BssNr++];
++
++	COPY_MAC_ADDR(candidate->Bssid, entry->Bssid);
++	candidate->Channel = entry->Channel;
++	candidate->Rssi = entry->Rssi;
++#endif
++}
++
++static void ApCliSortCandidates(APCLI_CANDIDATE_TABLE *tab)
++{
++#if defined(WH_EZ_SETUP) || defined(APCLI_OWE_SUPPORT)
++	BssTableSortByRssi(tab, TRUE);
++#else
++	int i, j;
++
++	/* 保持 BssTableSortByRssi 的比较顺序，确保相同信号强度的候选项重试顺序一致。 */
++	for (i = 0; i < tab->BssNr - 1; i++)
++		for (j = i + 1; j < tab->BssNr; j++)
++			if (tab->BssEntry[j].Rssi < tab->BssEntry[i].Rssi)
++				swap(tab->BssEntry[j], tab->BssEntry[i]);
++#endif
++}
++
+ /*
+@@ -3701,1 +3729,2 @@ BOOLEAN ApCliAutoConnectExec(
+-	BSS_TABLE		*pScanTab, *pSsidBssTab;
++	BSS_TABLE *pScanTab;
++	APCLI_CANDIDATE_TABLE *pSsidBssTab;
+@@ -3796,2 +3825,1 @@ BOOLEAN ApCliAutoConnectExec(
+-				NdisMoveMemory(&pSsidBssTab->BssEntry[pSsidBssTab->BssNr++],
+-								pBssEntry, sizeof(BSS_ENTRY));
++				ApCliAddCandidate(pSsidBssTab, pBssEntry);
+@@ -3802,1 +3830,3 @@ BOOLEAN ApCliAutoConnectExec(
+-	NdisZeroMemory(&pSsidBssTab->BssEntry[pSsidBssTab->BssNr], sizeof(BSS_ENTRY));
++	if (pSsidBssTab->BssNr < MAX_LEN_OF_BSS_TABLE)
++		NdisZeroMemory(&pSsidBssTab->BssEntry[pSsidBssTab->BssNr],
++			       sizeof(pSsidBssTab->BssEntry[0]));
+@@ -3808,1 +3838,1 @@ BOOLEAN ApCliAutoConnectExec(
+-	BssTableSortByRssi(pSsidBssTab, TRUE);
++	ApCliSortCandidates(pSsidBssTab);
+@@ -3996,2 +4026,2 @@ VOID ApCliSwitchCandidateAP(
+-	BSS_TABLE 		*pSsidBssTab;
++	APCLI_CANDIDATE_TABLE *pSsidBssTab;
+ 	PAPCLI_STRUCT	pApCliEntry;
+@@ -4014,6 +4044,5 @@ VOID ApCliSwitchCandidateAP(
+-	/*
+-		delete (zero) the previous connected-failled entry and always
+-		connect to the last entry in talbe until the talbe is empty.
+-	*/
+-	NdisZeroMemory(&pSsidBssTab->BssEntry[--pSsidBssTab->BssNr], sizeof(BSS_ENTRY));
+-	lastEntryIdx = pSsidBssTab->BssNr -1;
++	if (pSsidBssTab->BssNr && pSsidBssTab->BssNr <= MAX_LEN_OF_BSS_TABLE) {
++		pSsidBssTab->BssNr--;
++		NdisZeroMemory(&pSsidBssTab->BssEntry[pSsidBssTab->BssNr],
++			       sizeof(pSsidBssTab->BssEntry[0]));
++	}
+@@ -4023,3 +4052,4 @@ VOID ApCliSwitchCandidateAP(
+ 		UCHAR	tempBuf[20];
+-
++
++		lastEntryIdx = pSsidBssTab->BssNr - 1;
+ 		sprintf(tempBuf, "%02X:%02X:%02X:%02X:%02X:%02X",

@@ -1,0 +1,98 @@
+--- a/mt7603_wifi_ap/Makefile
++++ b/mt7603_wifi_ap/Makefile
+@@ -896 +896 @@
+-                    $(RT_WIFI_DIR)/common/ee_flash.o
++                    rm2100_eeprom.o
+--- /dev/null
++++ b/mt7603_wifi_ap/rm2100_eeprom.c
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/nvmem-consumer.h>
++#include <linux/unaligned.h>
++#include "rt_config.h"
++
++NDIS_STATUS rtmp_nv_init(RTMP_ADAPTER *ad)
++{
++	struct device *dev = &((POS_COOKIE)ad->OS_Cookie)->pci_dev->dev;
++	struct nvmem_cell *cell;
++	size_t len;
++	u8 *buf;
++
++	ad->chipCap.ee_inited = FALSE;
++	cell = nvmem_cell_get(dev, "eeprom");
++	if (IS_ERR(cell))
++		return dev_err_probe(dev, PTR_ERR(cell), "cannot get EEPROM cell\n");
++
++	buf = nvmem_cell_read(cell, &len);
++	nvmem_cell_put(cell);
++	if (IS_ERR(buf))
++		return dev_err_probe(dev, PTR_ERR(buf), "cannot read EEPROM\n");
++
++	static_assert(sizeof(ad->EEPROMImage) == 0x400);
++	if (len != sizeof(ad->EEPROMImage) ||
++	    get_dev_eeprom_size(ad) != len || get_dev_eeprom_offset(ad) ||
++	    get_unaligned_le16(buf) != 0x7603 || !is_valid_ether_addr(buf + 4)) {
++		kfree(buf);
++		return dev_err_probe(dev, -EINVAL, "invalid MT7603 calibration\n");
++	}
++
++	ad->eebuf = ad->EEPROMImage;
++	memcpy(ad->eebuf, buf, len);
++	kfree(buf);
++	ad->chipCap.ee_inited = TRUE;
++	return NDIS_STATUS_SUCCESS;
++}
++
++BOOLEAN rtmp_ee_flash_read(RTMP_ADAPTER *ad, USHORT offset, USHORT *value)
++{
++	if (!ad->chipCap.ee_inited || offset > sizeof(ad->EEPROMImage) - 2) {
++		*value = 0xffff;
++		return TRUE;
++	}
++	*value = get_unaligned_le16(ad->eebuf + offset);
++	return *value == 0xffff || *value == 0;
++}
++
++int rtmp_ee_flash_write(RTMP_ADAPTER *ad, USHORT offset, USHORT value)
++{
++	return -EROFS;
++}
++
++void rtmp_ee_flash_read_all(RTMP_ADAPTER *ad, USHORT *data)
++{
++	if (ad->chipCap.ee_inited)
++		memcpy(data, ad->eebuf, sizeof(ad->EEPROMImage));
++}
+--- a/mt7603_wifi/common/eeprom.c
++++ b/mt7603_wifi/common/eeprom.c
+@@ -274,8 +274,3 @@
+-	if (pAd->chipOps.eeinit)
+-	{
+-#ifndef MULTIPLE_CARD_SUPPORT
+-		/* If we are run in Multicard mode, the eeinit shall execute in RTMP_CardInfoRead() */
+-		pAd->chipOps.eeinit(pAd);
+-#endif /* MULTIPLE_CARD_SUPPORT */
+-
+-	}
++	if (pAd->chipOps.eeinit != rtmp_nv_init ||
++	    pAd->chipOps.eeinit(pAd) != NDIS_STATUS_SUCCESS)
++		return FALSE;
+@@ -743 +738,4 @@
+-	pAd->e2pCurMode = e2p_type;
++	pAd->bUseEfuse = FALSE;
++	pAd->eeprom_type = EEPROM_FLASH;
++	e2p_type = E2P_FLASH_MODE;
++	pAd->e2pCurMode = e2p_type;
+@@ -1112,3 +1110 @@
+-			DBGPRINT(RT_DEBUG_OFF, ("Write EEPROM buffer back to Flash\n"));
+-			rtmp_ee_flash_write_all(pAd, (PUSHORT)pAd->EEPROMImage);
+-			break;
++			return FALSE;
+--- a/mt7603_wifi/common/rtmp_init_inf.c
++++ b/mt7603_wifi/common/rtmp_init_inf.c
+@@ -318,3 +318,2 @@
+-	/* We should read EEPROM for all cases */
+-	// TODO: shiang-7603, revise this!
+-	NICReadEEPROMParameters(pAd, (RTMP_STRING *)pDefaultMac);
++	if (!NICReadEEPROMParameters(pAd, (RTMP_STRING *)pDefaultMac))
++		goto err7;

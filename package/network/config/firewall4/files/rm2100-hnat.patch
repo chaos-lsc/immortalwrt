@@ -1,0 +1,11 @@
+--- a/etc/config/firewall
++++ b/etc/config/firewall
+@@ -4,6 +4,6 @@ config defaults
+ 	option output		ACCEPT
+ 	option forward		REJECT
+-	option flow_offloading	1
+-	option flow_offloading_hw	1
++	option flow_offloading	0
++	option flow_offloading_hw	0
+ 	option fullcone		1
+ 	option fullcone6	0

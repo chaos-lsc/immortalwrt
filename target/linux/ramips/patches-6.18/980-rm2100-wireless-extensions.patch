@@ -1,0 +1,18 @@
+Enable the private WEXT interface only for builds selecting the RM2100
+vendor drivers. The underlying symbols have no user-visible prompt.
+
+--- a/net/wireless/Kconfig
++++ b/net/wireless/Kconfig
+@@ -2,6 +2,12 @@
+ config WIRELESS_EXT
+ 	bool
+ 
++config RM2100_WEXT
++	bool "RM2100 vendor wireless extensions"
++	depends on SOC_MT7621
++	select WIRELESS_EXT
++	select WEXT_PRIV
++
+ config WEXT_CORE
+ 	def_bool y
+ 	depends on CFG80211_WEXT || WIRELESS_EXT

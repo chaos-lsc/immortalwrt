@@ -1,0 +1,43 @@
+--- a/mt7603_wifi/ap/ap_data.c
++++ b/mt7603_wifi/ap/ap_data.c
+@@ -1252 +1252 @@ VOID AP_AMPDU_Frame_Tx(RTMP_ADAPTER *pAd, TX_BLK *pTxBlk)
+-	UCHAR *pHeaderBufPtr, *src_ptr;
++	UCHAR *pHeaderBufPtr;
+@@ -1259 +1259 @@ VOID AP_AMPDU_Frame_Tx(RTMP_ADAPTER *pAd, TX_BLK *pTxBlk)
+-	UINT hdr_offset, cache_sz;
++	UINT hdr_offset;
+@@ -1503,33 +1503,3 @@ VOID AP_AMPDU_Frame_Tx(RTMP_ADAPTER *pAd, TX_BLK *pTxBlk)
++		/* 普通 A-MPDU 不启用缓存复用，完整帧头可能超过 CachedBuf 的容量。 */
+ 		write_tmac_info_Data(pAd, &pTxBlk->HeaderBuf[0], pTxBlk);
+-
+-		if (RTMP_GET_PACKET_LOWRATE(pTxBlk->pPacket))
+-			tr_entry->isCached = FALSE;
+-
+-
+-		NdisZeroMemory((UCHAR *)(&tr_entry->CachedBuf[0]), sizeof(tr_entry->CachedBuf));
+-#if defined(MT7603) || defined(MT7628)
+-		cache_sz = (pHeaderBufPtr - (UCHAR *)(&pTxBlk->HeaderBuf[0]));
+-		src_ptr = (UCHAR *)&pTxBlk->HeaderBuf[0];
+-#else
+-		cache_sz = (pHeaderBufPtr - (UCHAR *)(&pTxBlk->HeaderBuf[TXINFO_SIZE]));
+-		src_ptr = (UCHAR *)(&pTxBlk->HeaderBuf[TXINFO_SIZE]);
+-#endif /* defined(MT7603) || defined(MT7628) */
+-		NdisMoveMemory((UCHAR *)(&tr_entry->CachedBuf[0]), src_ptr, cache_sz);
+-
+-#ifdef VENDOR_FEATURE1_SUPPORT
+-		/* use space to get performance enhancement */
+-		NdisZeroMemory((UCHAR *)(&tr_entry->HeaderBuf[0]), sizeof(tr_entry->HeaderBuf));
+-#if defined(MT7603) || defined(MT7628)
+-		NdisMoveMemory((UCHAR *)(&tr_entry->HeaderBuf[0]), 
+-						(UCHAR *)(&pTxBlk->HeaderBuf[0]), cache_sz);
+-#else
+-		NdisMoveMemory((UCHAR *)(&tr_entry->HeaderBuf[0]),
+-						(UCHAR *)(&pTxBlk->HeaderBuf[0]),
+-						(pHeaderBufPtr - (UCHAR *)(&pTxBlk->HeaderBuf[0])));
+-#endif /* defined(MT7603) || defined(MT7628) */
+-#endif /* VENDOR_FEATURE1_SUPPORT */
+-
+-//+++Mark by shiang test
+-//		tr_entry->isCached = TRUE;
+-//---Mark by shiang for test
+ 	}

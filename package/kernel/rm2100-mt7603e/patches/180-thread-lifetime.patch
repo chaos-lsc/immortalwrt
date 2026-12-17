@@ -1,0 +1,39 @@
+--- a/mt7603_wifi/include/rtmp_os.h
++++ b/mt7603_wifi/include/rtmp_os.h
+@@ -117,2 +117,4 @@
+ 	struct task_struct *kthread_task;
++	INT (*entry)(ULONG);
++	ULONG entry_arg;
+ 	wait_queue_head_t kthread_q;
+--- a/mt7603_wifi/os/linux/rt_linux.c
++++ b/mt7603_wifi/os/linux/rt_linux.c
+@@ -936 +936,2 @@
+-		kthread_stop(pTask->kthread_task);
++		kthread_stop_put(pTask->kthread_task);
++		pTask->kthread_task = NULL;
+@@ -1034 +1035,8 @@
++static int rm2100_task_entry(void *arg)
++{
++	OS_TASK *task = arg;
++
++	return task->entry(task->entry_arg);
++}
++
+ static inline NDIS_STATUS __RtmpOSTaskAttach(
+@@ -1046,5 +1054,11 @@
+-	pTask->kthread_task = NULL;
+-	pTask->kthread_task =
+-	    kthread_run((cast_fn) fn, (void *)arg, pTask->taskName);
+-	if (IS_ERR(pTask->kthread_task))
+-		status = NDIS_STATUS_FAILURE;
++	pTask->kthread_running = FALSE;
++	pTask->entry = fn;
++	pTask->entry_arg = arg;
++	pTask->kthread_task = kthread_create(rm2100_task_entry, pTask, "%s",
++					     pTask->taskName);
++	if (IS_ERR(pTask->kthread_task)) {
++		pTask->kthread_task = NULL;
++		return NDIS_STATUS_FAILURE;
++	}
++	get_task_struct(pTask->kthread_task);
++	wake_up_process(pTask->kthread_task);

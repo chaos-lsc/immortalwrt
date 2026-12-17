@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+
+# 让 5 GHz 接收队列与 CPU 0 的有线 NAPI 使用各自的页面片段缓存。
+read -r irq < /sys/class/net/rai0/device/irq
+case "$irq" in
+	''|0|*[!0-9]*) exit 1 ;;
+esac
+dir="/proc/irq/$irq"
+read -r allowed < "$dir/smp_affinity_list"
+read -r current < "$dir/effective_affinity_list"
+# 保留用户或其他服务已经指定的 CPU。
+[ "$allowed" = 0-3 ] && [ "$current" = 0 ] || exit 0
+echo 3 > "$dir/smp_affinity_list"

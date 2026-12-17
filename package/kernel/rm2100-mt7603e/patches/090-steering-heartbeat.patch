@@ -1,0 +1,16 @@
+--- a/mt7603_wifi/ap/ap_band_steering.c
++++ b/mt7603_wifi/ap/ap_band_steering.c
+@@ -1873,5 +1873,11 @@
+ 		if (pAd->ApCfg.BndStrgHeartbeatNoChange == 20) {
+-			BND_STRG_MTWF_LOG(DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_ERROR, ("%s:BndStrg Daemon Killed\n", __func__));
++			PBND_STRG_CLI_TABLE table = &pAd->ApCfg.BndStrgTable[0];
++			BNDSTRG_MSG stop = { .Action = BNDSTRG_ONOFF };
++
++			/* 保留无线接口状态，允许服务重启后重新登记。 */
++			stop.data.onoff.OnOff = FALSE;
++			strscpy(stop.data.onoff.ucIfName, table->ucIfName,
++				sizeof(stop.data.onoff.ucIfName));
+ 			pAd->ApCfg.BndStrgHeartbeatNoChange = 0;
+-			BndStrg_Release(pAd);
++			BndStrg_handle_onoff_event(pAd, table, &stop);
+ 		}

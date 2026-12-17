@@ -1,0 +1,140 @@
+Keep the SDK register programming, MT7621 boundary erratum and DMA
+shutdown sequence. The FE owner supplies the mapping and the lifetime.
+
+--- a/hnat.h
++++ b/hnat.h
+@@ -21 +21,11 @@
+-#include <net/netfilter/nf_hnat.h>
++#define HNAT_PATH_VLAN BIT(1)
++#define HNAT_PATH_PPPOE BIT(2)
++struct hnat_hw_path {
++	const struct net_device *real_dev;
++	u32 flags;
++	u16 vlan_id;
++	u16 pppoe_sid;
++};
++
++int rm2100_sdk_start(void __iomem *base, void *table, dma_addr_t dma);
++void rm2100_sdk_stop(void);
+--- a/nf_hnat_mtk.h
++++ b/nf_hnat_mtk.h
+@@ -19 +19 @@
+-#include "../mtk_eth_soc.h"
++#include <linux/rm2100_hnat.h>
+@@ -85,0 +86,4 @@
++/* 将描述符保存在 skb 的可复制字段内。 */
++#define HNAT_DESC_LOC(skb) ((struct hnat_desc *)(skb)->rm2100_hnat)
++static_assert(sizeof(struct hnat_desc) <= sizeof_field(struct sk_buff, rm2100_hnat));
++
+@@ -94,9 +98,8 @@
+-#define skb_hnat_info(skb) ((struct hnat_desc *)(skb->head))
+-#define skb_hnat_magic(skb) (((struct hnat_desc *)(skb->head))->magic)
+-#define skb_hnat_reason(skb) (((struct hnat_desc *)(skb->head))->crsn)
+-#define skb_hnat_entry(skb) (((struct hnat_desc *)(skb->head))->entry)
+-#define skb_hnat_sport(skb) (((struct hnat_desc *)(skb->head))->sport)
+-#define skb_hnat_alg(skb) (((struct hnat_desc *)(skb->head))->alg)
+-#define skb_hnat_iface(skb) (((struct hnat_desc *)(skb->head))->iface)
+-#define skb_hnat_filled(skb) (((struct hnat_desc *)(skb->head))->filled)
+-#define skb_hnat_magic_tag(skb) (((struct hnat_desc *)((skb)->head))->magic_tag_protect)
++#define skb_hnat_info(skb) HNAT_DESC_LOC(skb)
++#define skb_hnat_reason(skb) (HNAT_DESC_LOC(skb)->crsn)
++#define skb_hnat_entry(skb) (HNAT_DESC_LOC(skb)->entry)
++#define skb_hnat_sport(skb) (HNAT_DESC_LOC(skb)->sport)
++#define skb_hnat_alg(skb) (HNAT_DESC_LOC(skb)->alg)
++#define skb_hnat_iface(skb) (HNAT_DESC_LOC(skb)->iface)
++#define skb_hnat_filled(skb) (HNAT_DESC_LOC(skb)->filled)
++#define skb_hnat_magic_tag(skb) (HNAT_DESC_LOC(skb)->magic_tag_protect)
+--- a/hnat.c
++++ b/hnat.c
+@@ -28,2 +28,3 @@
+ struct mtk_hnat *hnat_priv;
++#ifndef CONFIG_RM2100_SDK_HNAT
+ static struct socket *_hnat_roam_sock;
+@@ -54 +55,2 @@
++#endif
+ void hnat_cache_ebl(int enable)
+@@ -65 +67,2 @@
++#ifndef CONFIG_RM2100_SDK_HNAT
+ static void hnat_reset_timestamp(struct timer_list *t)
+@@ -89 +92,2 @@
++#endif
+ static void cr_set_bits(void __iomem *reg, u32 bs)
+@@ -167 +171,2 @@
++#ifndef CONFIG_RM2100_SDK_HNAT
+ static int entry_mac_cmp(struct foe_entry *entry, u8 *mac)
+@@ -300 +305,2 @@
++#endif
+ static int hnat_hw_init(u32 ppe_id)
+@@ -400,2 +406,0 @@
+-	hnat_priv->g_ppdev = dev_get_by_name(&init_net, hnat_priv->ppd);
+-	hnat_priv->g_wandev = dev_get_by_name(&init_net, hnat_priv->wan);
+@@ -408 +412,2 @@
++#ifndef CONFIG_RM2100_SDK_HNAT
+ static int hnat_start(u32 ppe_id)
+@@ -464 +469,2 @@
++#endif
+ static int ppe_busy_wait(u32 ppe_id)
+@@ -488,2 +493,0 @@
+-	u32 foe_table_sz;
+-	u32 foe_mib_tb_sz;
+@@ -498 +501,0 @@
+-	set_gmac_ppe_fwd(NR_GMAC3_PORT, 0);
+@@ -520 +523,2 @@
+-	ppe_busy_wait(ppe_id);
++	if (ppe_busy_wait(ppe_id))
++		return;
+@@ -546,18 +550,3 @@
+-	/* free the FOE table */
+-	foe_table_sz = hnat_priv->foe_etry_num * sizeof(struct foe_entry);
+-	if (hnat_priv->foe_table_cpu[ppe_id])
+-		dma_free_coherent(hnat_priv->dev, foe_table_sz,
+-				  hnat_priv->foe_table_cpu[ppe_id],
+-				  hnat_priv->foe_table_dev[ppe_id]);
+-	hnat_priv->foe_table_cpu[ppe_id] = NULL;
+ 	writel(0, hnat_priv->ppe_base[ppe_id] + PPE_TB_BASE);
+-
+-	if (hnat_priv->data->per_flow_accounting) {
+-		foe_mib_tb_sz = hnat_priv->foe_etry_num * sizeof(struct mib_entry);
+-		if (hnat_priv->foe_mib_cpu[ppe_id])
+-			dma_free_coherent(hnat_priv->dev, foe_mib_tb_sz,
+-					  hnat_priv->foe_mib_cpu[ppe_id],
+-					  hnat_priv->foe_mib_dev[ppe_id]);
+-		writel(0, hnat_priv->ppe_base[ppe_id] + PPE_MIB_TB_BASE);
+-		kfree(hnat_priv->acct[ppe_id]);
+-	}
++	readl(hnat_priv->ppe_base[ppe_id] + PPE_TB_BASE);
++	hnat_priv->foe_table_cpu[ppe_id] = NULL;
+@@ -566 +555,30 @@
++#ifdef CONFIG_RM2100_SDK_HNAT
++int rm2100_sdk_start(void __iomem *base, void *table, dma_addr_t dma)
++{
++	struct mtk_hnat *h = hnat_priv;
++	size_t size = h->foe_etry_num * sizeof(struct foe_entry);
++
++	BUILD_BUG_ON(sizeof(struct foe_entry) != RM2100_HNAT_ENTRY_SIZE);
++	h->fe_base = base;
++	h->ppe_base[0] = base + 0xe00;
++	if (ppe_busy_wait(0))
++		return -EBUSY;
++	h->foe_table_cpu[0] = table;
++	h->foe_table_dev[0] = dma;
++	memset(table, 0, size);
++	exclude_boundary_entry(h->foe_table_cpu[0]);
++	dma_wmb();
++	writel(h->foe_table_dev[0], h->ppe_base[0] + PPE_TB_BASE);
++	return hnat_hw_init(0);
++}
++
++void rm2100_sdk_stop(void)
++{
++	hnat_stop(0);
++	hnat_priv->fe_base = NULL;
++	hnat_priv->ppe_base[0] = NULL;
++}
++
++#else
++
+ static void hnat_release_netdev(void)
+@@ -961 +979,2 @@
++#endif
+ MODULE_LICENSE("GPL v2");

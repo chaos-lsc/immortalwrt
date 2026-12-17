@@ -1,0 +1,78 @@
+--- a/mt7603_wifi_ap/Kbuild
++++ b/mt7603_wifi_ap/Kbuild
+@@ -24 +24,8 @@
+ ccflags-y += $(EXTRA_CFLAGS) -I$(RM2100_INCDIR)
++
++ifeq ($(RM2100_WIFI_HNAT),y)
++CFLAGS_$(RT_WIFI_DIR)/os/linux/rt_linux.o += -DRM2100_WIFI_HNAT
++CFLAGS_$(RT_WIFI_DIR)/os/linux/rt_profile.o += -DRM2100_WIFI_HNAT
++CFLAGS_$(RT_WIFI_DIR)/tx_rx/wdev_tx.o += -DRM2100_WIFI_HNAT
++CFLAGS_$(RT_WIFI_DIR)/mgmt/mgmt_entrytb.o += -DRM2100_WIFI_HNAT
++endif
+--- a/mt7603_wifi/os/linux/rt_linux.c
++++ b/mt7603_wifi/os/linux/rt_linux.c
+@@ -38,2 +38,3 @@
+ #include <linux/rtnetlink.h>
++#include <rm2100-wifi-hnat.h>
+ 
+@@ -1720,2 +1721,5 @@
+ 		RT_DEV_PRIV_FLAGS_SET(pNetDev, pDevOpHook->priv_flags);
++#ifdef RM2100_WIFI_HNAT
++		rm2100_wifi_install_ops(pNetDevOps, pDevOpHook->priv_flags);
++#endif
+ 
+@@ -1769 +1773 @@
+-	size_t ops_offset = ALIGN(privMemSize, __alignof__(struct net_device_ops));
++	size_t ops_offset = ALIGN(privMemSize, __alignof__(struct rm2100_wifi_ops));
+@@ -1774 +1778 @@
+-				   ops_offset + sizeof(struct net_device_ops));
++				   ops_offset + sizeof(struct rm2100_wifi_ops));
+--- a/mt7603_wifi/os/linux/rt_profile.c
++++ b/mt7603_wifi/os/linux/rt_profile.c
+@@ -26,0 +27,3 @@
++#ifdef RM2100_WIFI_HNAT
++#include <rm2100-hnat-wifi.h>
++#endif
+@@ -1241 +1244,5 @@ void announce_802_3_packet(
++#ifdef RM2100_WIFI_HNAT
++		if (rm2100_hnat_wifi_rx(RTPKT_TO_OSPKT(pRxPkt)))
++			return;
++#endif
+ 		RtmpOsPktProtocolAssign(pRxPkt);
+--- a/mt7603_wifi/tx_rx/wdev_tx.c
++++ b/mt7603_wifi/tx_rx/wdev_tx.c
+@@ -28,0 +29,3 @@
++#ifdef RM2100_WIFI_HNAT
++#include <rm2100-hnat-wifi.h>
++#endif
+@@ -122,2 +125,6 @@ INT wdev_tx_pkts(
+ 			RTMP_SET_PACKET_WDEV(pPacket, wdev->wdev_idx);
++#ifdef RM2100_WIFI_HNAT
++			if (rm2100_hnat_wifi_tx(RTPKT_TO_OSPKT(pPacket)))
++				continue;
++#endif
+ 			NDIS_SET_PACKET_STATUS(pPacket, NDIS_STATUS_PENDING);
+--- a/mt7603_wifi/mgmt/mgmt_entrytb.c
++++ b/mt7603_wifi/mgmt/mgmt_entrytb.c
+@@ -27,0 +28,3 @@
++#ifdef RM2100_WIFI_HNAT
++#include <rm2100-hnat-wifi.h>
++#endif
+@@ -815,2 +818,5 @@ BOOLEAN MacTableDeleteEntry(
+ {
++#ifdef RM2100_WIFI_HNAT
++	u8 departed[ETH_ALEN] __aligned(2) = {};
++#endif
+ 	MAC_TABLE_ENTRY *pEntry;
+@@ -1105 +1111,4 @@
++#ifdef RM2100_WIFI_HNAT
++				memcpy(departed, pEntry->Addr, ETH_ALEN);
++#endif
+ 				NdisZeroMemory(pEntry->Addr, MAC_ADDR_LEN);
+@@ -1138,2 +1147,6 @@
+ 	NdisReleaseSpinLock(&pAd->MacTabLock);
++#ifdef RM2100_WIFI_HNAT
++	if (is_valid_ether_addr(departed))
++		rm2100_hnat_wifi_flush(departed);
++#endif
+ 	/*Update TX burst, must after unlock pAd->MacTabLock*/
