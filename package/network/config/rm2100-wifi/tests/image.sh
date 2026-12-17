@@ -21,6 +21,13 @@ echo "$dest"
 linux_dirs=(build_dir/target-mipsel*/linux-ramips_mt7621)
 test "${#linux_dirs[@]}" -eq 1
 linux_dir=${linux_dirs[0]}
+abi_files=(staging_dir/target-mipsel*/kernel.version)
+test "${#abi_files[@]}" -eq 1
+kernel_abi=$(<"${abi_files[0]}")
+[[ $kernel_abi =~ ^6\.18\.[0-9]+~[[:xdigit:]]{32}-r[0-9]+$ ]]
+kernel_version=${kernel_abi%%~*}
+kernel_build="$linux_dir/linux-$kernel_version"
+kernel_config="$kernel_build/.config"
 dtb="$linux_dir/image-mt7621_xiaomi_redmi-router-ac2100.dtb"
 fe=/ethernet@1e100000
 test "$(fdtget "$dtb" /hnat compatible)" = mediatek,mtk-hnat_v1
@@ -37,9 +44,8 @@ for port in 2 3 4; do
 	test "$(fdtget "$dtb" "$node" status)" = okay
 done
 for flag in RM2100_SDK_HNAT NETFILTER_EGRESS NETFILTER_FAMILY_BRIDGE NET_SWITCHDEV NF_CONNTRACK_MARK; do
-	grep -Fx "CONFIG_$flag=y" "$linux_dir/linux-6.18.66/.config"
+	grep -Fx "CONFIG_$flag=y" "$kernel_config"
 done
-kernel_config="$linux_dir/linux-6.18.66/.config"
 "$tools/fwtool" -i "$dest/metadata.json" "$image"
 node "$pkg/tests/metadata.js" "$dest/metadata.json"
 tar -xf "$image" -C "$dest"
@@ -101,14 +107,10 @@ for name in SingleSKU.dat SingleSKU_BF.dat; do
 	test -s "$root/etc_ro/Wireless/RT2860AP/$name"
 done
 # 清单中的内核 ABI 必须与本次构建一致，外部模块还需匹配镜像内的 vermagic。
-abi_files=(staging_dir/target-mipsel*/kernel.version)
-test "${#abi_files[@]}" -eq 1
-kernel_abi=$(<"${abi_files[0]}")
-[[ $kernel_abi =~ ^6\.18\.66~[[:xdigit:]]{32}-r[0-9]+$ ]]
 grep -Fx "kernel - $kernel_abi" "$manifest"
-modules="$root/lib/modules/6.18.66"
+modules="$root/lib/modules/$kernel_version"
 vermagic=$(modinfo -F vermagic "$modules/nf_conntrack.ko")
-test "${vermagic% }" = '6.18.66 SMP mod_unload MIPS32_R2 32BIT'
+test "${vermagic% }" = "$kernel_version SMP mod_unload MIPS32_R2 32BIT"
 for name in mtkhnat mt7603e mt_wifi; do
 	module="$modules/$name.ko"
 	test -s "$module"
@@ -119,18 +121,18 @@ for name in mtkhnat mt7603e mt_wifi; do
 done
 test "$(<"$root/etc/modules.d/55-rm2100-hnat")" = mtkhnat
 hnat="$modules/mtkhnat.ko"
-cmp "$hnat" "$linux_dir"/rm2100-hnat-*/ipkg-*/kmod-rm2100-hnat/lib/modules/6.18.66/mtkhnat.ko
-cmp "$modules/mt7603e.ko" "$linux_dir"/rm2100-mt7603e-*/ipkg-*/kmod-rm2100-mt7603e/lib/modules/6.18.66/mt7603e.ko
+cmp "$hnat" "$linux_dir"/rm2100-hnat-*/ipkg-*/kmod-rm2100-hnat/lib/modules/"$kernel_version"/mtkhnat.ko
+cmp "$modules/mt7603e.ko" "$linux_dir"/rm2100-mt7603e-*/ipkg-*/kmod-rm2100-mt7603e/lib/modules/"$kernel_version"/mt7603e.ko
 grep -Fx 'CONFIG_FORTIFY_SOURCE=y' "$kernel_config"
 if grep -aFq 'tr_entry->CachedBuf[0]' "$modules/mt7603e.ko"; then
 	echo 'MT7603 的发送模块仍含有帧头缓存越界警告' >&2
 	exit 1
 fi
-cmp "$modules/mt_wifi.ko" "$linux_dir"/rm2100-mt7615d-*/ipkg-*/kmod-rm2100-mt7615d/lib/modules/6.18.66/mt_wifi.ko
+cmp "$modules/mt_wifi.ko" "$linux_dir"/rm2100-mt7615d-*/ipkg-*/kmod-rm2100-mt7615d/lib/modules/"$kernel_version"/mt_wifi.ko
 for source in flow.c rm2100.c rm2100.h updates.h; do
 	cmp "package/kernel/rm2100-hnat/src/$source" "$linux_dir"/rm2100-hnat-*/"$source"
 done
-make -s -f package/kernel/rm2100-hnat/tests/flow.mk test-flow
+make -s -f package/kernel/rm2100-hnat/tests/flow.mk LINUX_VERSION="$kernel_version" test-flow
 modinfo -F alias "$hnat" | grep -Fx 'of:N*T*Cmediatek,mtk-hnat_v1'
 strings "$hnat" | grep -F 'EXT device missing (index=%x, func=%s), invalidating ppe entry and dropping packet'
 for symbol in rm2100_hnat_register rm2100_hnat_unregister rm2100_hnat_active \
@@ -139,7 +141,7 @@ for symbol in rm2100_hnat_register rm2100_hnat_unregister rm2100_hnat_active \
 done
 modprobe --show-exports "$hnat" | cut -f2 > "$dest/mtkhnat.exports"
 # 两个无线模块只依赖内核和随镜像发布的 mtkhnat 模块。
-grep -F $'\tvmlinux\t' "$linux_dir/linux-6.18.66/Module.symvers" | cut -f2 > "$dest/kernel.exports"
+grep -F $'\tvmlinux\t' "$kernel_build/Module.symvers" | cut -f2 > "$dest/kernel.exports"
 sort -u "$dest/kernel.exports" "$dest/mtkhnat.exports" > "$dest/providers"
 sort -u "$dest"/*.imports > "$dest/required"
 comm -23 "$dest/required" "$dest/providers" | tee "$dest/unresolved"
@@ -154,8 +156,8 @@ for hook in register unregister rx tx flush; do
 done
 # 核对无线驱动、双频引导和硬件转发模块的版本。
 for spec in 'rm2100-wifi - 1.0-r6' \
-	'rm2100-bndstrg - 3.1.3-r1' 'kmod-rm2100-hnat - 6.18.66.5.10.109-r2' \
-	'kmod-rm2100-mt7603e - 6.18.66.4.1.2.0-r5' 'kmod-rm2100-mt7615d - 6.18.66.5.1.0.0-r3'; do
+	'rm2100-bndstrg - 3.1.3-r1' "kmod-rm2100-hnat - $kernel_version.5.10.109-r2" \
+	"kmod-rm2100-mt7603e - $kernel_version.4.1.2.0-r5" "kmod-rm2100-mt7615d - $kernel_version.5.1.0.0-r3"; do
 	grep -Fx "$spec" "$manifest"
 done
 for name in kmod-nf-conntrack firewall4; do

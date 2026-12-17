@@ -4,14 +4,17 @@
 
 ## 构建镜像
 
-适用设备为 `xiaomi,redmi-router-ac2100`，构建目标为 `ramips/mt7621`。本次移植使用 ImmortalWrt 提交 `fd1d588c866204832bd7dbefd1c22add17128454` 和 Linux 6.18.66。驱动源码来自 `padavanonly/immortalwrt` 提交 `edd25462a13ab1fde900869b4d1464601d857dc3`，下载地址和 SHA-256 记录在 [rm2100-sdk.mk](../include/rm2100-sdk.mk)。
+推送到 `dev` 或 `master` 会触发 [RM2100 firmware](../.github/workflows/rm2100.yml)。也可在 GitHub 的 Actions 页面选择分支并手动运行。镜像测试通过后，在运行页面的 Artifacts 区域下载 `rm2100-<提交哈希>`。解压后在该目录执行 `sha256sum -c sha256sums` 校验全部文件。固件保留 30 天。
+
+适用设备为 `xiaomi,redmi-router-ac2100`，构建目标为 `ramips/mt7621`。当前版本基于 ImmortalWrt 提交 `78eb1c4aeb24ef3f48676a682255beb7fa31bc8b`，使用 Linux 6.18.67 和 GCC 14。驱动源码来自 `padavanonly/immortalwrt` 提交 `edd25462a13ab1fde900869b4d1464601d857dc3`，下载地址和 SHA-256 记录在 [rm2100-sdk.mk](../include/rm2100-sdk.mk)。
 
 在包含本次改动的全新工作目录执行以下命令。构建环境需要具备 ImmortalWrt 的主机依赖。
 
 ```sh
 cp config/rm2100-mtwifi.feeds feeds.conf
 ./scripts/feeds update -a
-./scripts/feeds install -a
+./scripts/feeds install -a -p packages
+./scripts/feeds install -a -p luci
 cp config/rm2100-mtwifi.config .config
 make defconfig
 make -j12 download

@@ -6,9 +6,9 @@
 
 ## 上游版本
 
-### ImmortalWrt · [`fd1d588`](https://github.com/immortalwrt/immortalwrt/commit/fd1d588c866204832bd7dbefd1c22add17128454)
+### ImmortalWrt · [`78eb1c4`](https://github.com/immortalwrt/immortalwrt/commit/78eb1c4aeb24ef3f48676a682255beb7fa31bc8b)
 
-内核版本为 Linux 6.18.66，构建目标为 `ramips/mt7621`。仓库提供 [RM2100 构建配置](config/rm2100-mtwifi.config) 和 [软件源版本清单](config/rm2100-mtwifi.feeds)。
+内核版本为 Linux 6.18.67，构建目标为 `ramips/mt7621`。仓库提供 [RM2100 构建配置](config/rm2100-mtwifi.config) 和 [软件源版本清单](config/rm2100-mtwifi.feeds)。
 
 ### MediaTek SDK · [`edd2546`](https://github.com/padavanonly/immortalwrt/commit/edd25462a13ab1fde900869b4d1464601d857dc3)
 
